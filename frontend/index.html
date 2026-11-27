@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Elevate Coaching Classes — Faculty Command</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#1e3a8a" />
+</head>
+<body>
+  <!-- PIN LOCK SCREEN -->
+  <div id="login-screen" class="login-screen">
+    <div class="login-card">
+      <img src="logo.png" alt="Elevate Coaching Classes Logo" class="brand-logo" />
+      <span class="academy-pill">FACULTY &amp; DIRECTOR PORTAL</span>
+      <h2>Elevate Coaching Classes</h2>
+      <p class="tagline">Focused Learning | Real Results • Classes 1–10 | SSC–CBSE</p>
+      <p class="pin-hint">Enter Faculty PIN to open command center (Default: 1234)</p>
+      <input type="password" id="login-pin" maxlength="6" placeholder="••••" />
+      <button class="btn-primary" onclick="loginWithPin()">Enter Command Center</button>
+      <p id="login-error" class="error-text"></p>
+    </div>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="main-app" class="app-container hidden">
+    <header class="app-header no-print">
+      <div class="header-brand">
+        <img src="logo.png" alt="Elevate Coaching Classes Logo" class="header-logo" />
+        <div>
+          <h1 id="header-institute-name">Elevate Coaching Classes</h1>
+          <p>Focused Learning | Real Results • Classes 1–10</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <select id="msg-lang-select" class="lang-select" onchange="onLanguageChange()">
+          <option value="en">EN</option>
+          <option value="mr">मराठी</option>
+        </select>
+        <span id="live-date-label">Today</span>
+      </div>
+    </header>
+
+    <!-- LIVE EXECUTIVE KPI STRIP -->
+    <section class="kpi-strip no-print">
+      <div class="kpi-card">
+        <span class="kpi-label">Active Batches</span>
+        <strong id="kpi-batches" class="kpi-value">0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Enrolled</span>
+        <strong id="kpi-students" class="kpi-value">0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Pending Fees</span>
+        <strong id="kpi-pending-fees" class="kpi-value">0</strong>
+      </div>
+    </section>
+
+    <main class="content">
+      <!-- TAB 1: ATTENDANCE -->
+      <section id="tab-attendance" class="tab-panel active no-print">
+        <div class="card">
+          <div class="card-top-row">
+            <h3>Roll Call &amp; Parent Alerts</h3>
+            <span id="att-counter-pill" class="mini-pill">0 Absent</span>
+          </div>
+          <label for="att-batch-select">Select Batch</label>
+          <select id="att-batch-select" onchange="loadBatchStudents()"></select>
+          <div id="batch-summary-bar" class="batch-meta-bar hidden"></div>
+        </div>
+
+        <div id="student-att-list">
+          <p class="empty-msg">Select a batch above to begin roll call.</p>
+        </div>
+
+        <button id="submit-att-btn" class="btn-primary hidden" onclick="submitAttendance()">
+          Lock Attendance &amp; Dispatch Alerts
+        </button>
+
+        <div id="absent-alerts-box" class="card alert-card hidden">
+          <h3>Parent Absence Dispatch Queue</h3>
+          <p class="subtext">Tap each parent button or use Send All:</p>
+          <div id="absent-alerts-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: FEES -->
+      <section id="tab-fees" class="tab-panel no-print">
+        <div class="card">
+          <div class="row-between">
+            <div>
+              <label for="fee-month">Billing Cycle</label>
+              <input type="month" id="fee-month" onchange="loadFees()" />
+            </div>
+            <div style="text-align:right;">
+              <span id="fee-pending-count" class="badge pending">0 Pending</span>
+              <div style="margin-top:6px;">
+                <button type="button" class="btn-small btn-export" onclick="exportFeesCsv()">Export CSV</button>
+              </div>
+            </div>
+          </div>
+          <div class="fee-metrics-grid">
+            <div class="metric-box">
+              <small>Collected</small>
+              <strong id="fee-collected-amt">₹0</strong>
+            </div>
+            <div class="metric-box">
+              <small>Receivable</small>
+              <strong id="fee-due-amt">₹0</strong>
+            </div>
+          </div>
+        </div>
+
+        <div id="fees-list">
+          <p class="empty-msg">Loading fee ledger...</p>
+        </div>
+      </section>
+
+      <!-- TAB 3: TESTS -->
+      <section id="tab-tests" class="tab-panel no-print">
+        <div class="card">
+          <div class="card-top-row">
+            <h3>Assessment &amp; Report Cards</h3>
+            <button type="button" class="btn-small btn-export" onclick="exportTestsCsv()">Export CSV</button>
+          </div>
+          <select id="test-batch-select" onchange="loadTestStudents()"></select>
+          <input type="text" id="test-name" placeholder="Test Title (e.g., Quadratic Equations Test)" />
+          <div class="two-col">
+            <div>
+              <label for="test-max-marks">Max Marks</label>
+              <input type="number" id="test-max-marks" value="50" oninput="refreshScorePreviews()" />
+            </div>
+            <div>
+              <label>Batch Topper</label>
+              <div id="live-topper-readout" class="topper-box">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="test-students-list"></div>
+
+        <button id="broadcast-test-btn" class="btn-primary hidden" onclick="broadcastTestScores()">
+          Generate Parent Report Cards
+        </button>
+
+        <div id="test-links-box" class="card alert-card hidden">
+          <h3>Report Cards Ready to Send</h3>
+          <div id="test-links-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SETUP & MANAGE -->
+      <section id="tab-setup" class="tab-panel no-print">
+        <div class="card">
+          <h3>Institute &amp; Faculty Settings</h3>
+          <label for="set-institute-name">Institute Name</label>
+          <input type="text" id="set-institute-name" placeholder="Institute Name" />
+          <label for="set-upi-id">Institute UPI ID</label>
+          <input type="text" id="set-upi-id" placeholder="UPI ID (e.g., elevateclasses@okaxis)" />
+          <label for="set-pin">Faculty Access PIN</label>
+          <input type="text" id="set-pin" maxlength="6" placeholder="Dashboard PIN" />
+          <button class="btn-primary" onclick="saveSettings()">Update Institute Profile</button>
+        </div>
+
+        <div class="card">
+          <h3>+ Create Teaching Batch</h3>
+          <input type="text" id="batch-name" placeholder="Batch Name (e.g., 10th SSC - Maths)" />
+          <input type="text" id="batch-timing" placeholder="Timing (e.g., 5:00 PM - 6:15 PM)" />
+          <input type="number" id="batch-fee" placeholder="Monthly Fee in ₹ (e.g., 1500)" />
+          <button class="btn-primary" onclick="createBatch()">Save Batch</button>
+          <div id="batches-manage-list" class="manage-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>+ Enroll Single Student</h3>
+          <select id="student-batch-select" onchange="loadManageStudents()"></select>
+          <input type="text" id="student-name" placeholder="Student Full Name" />
+          <input type="text" id="parent-name" placeholder="Parent / Guardian Name" />
+          <input type="tel" id="parent-whatsapp" placeholder="Parent WhatsApp (10 digits)" />
+          <button class="btn-primary" onclick="addStudent()">Enroll Student</button>
+        </div>
+
+        <div class="card">
+          <h3>Bulk Student Paste / Import</h3>
+          <p class="subtext" style="text-align:left;margin-top:0;">
+            One student per line: <code>Student Name, Parent Name, 10-Digit Phone</code>
+          </p>
+          <textarea
+            id="bulk-students-input"
+            rows="4"
+            placeholder="Aarav Patil, Rajesh Patil, 9876543210&#10;Diya Deshmukh, Anil Deshmukh, 9822334455"
+          ></textarea>
+          <button type="button" class="btn-primary" onclick="importBulkStudents()">
+            Import Students to Selected Batch
+          </button>
+        </div>
+
+        <div class="card">
+          <h3>Batch Student Directory</h3>
+          <div id="students-manage-list" class="manage-list">
+            <p class="empty-msg">Select a batch above to view, edit, or remove students.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- PRINTABLE RECEIPT MODAL -->
+      <div id="receipt-modal" class="receipt-overlay hidden">
+        <div class="receipt-box" id="printable-receipt">
+          <div class="receipt-header">
+            <img src="logo.png" alt="Elevate Coaching Classes Logo" class="receipt-logo" />
+            <h2 id="rcp-institute">Elevate Coaching Classes</h2>
+            <p class="rcp-sub">Focused Learning | Real Results</p>
+            <span class="rcp-badge">OFFICIAL FEE RECEIPT</span>
+          </div>
+          <div class="receipt-body" id="rcp-details"></div>
+          <div class="receipt-footer-row">
+            <div class="receipt-stamp">FEE PAID</div>
+            <div class="auth-sign">Authorized Signatory</div>
+          </div>
+          <div class="receipt-actions no-print">
+            <button class="btn-primary" onclick="window.print()">Print / Save PDF</button>
+            <button class="btn-secondary" onclick="closeReceipt()">Close</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <nav class="bottom-nav no-print">
+      <button class="nav-btn active" onclick="switchTab('attendance', this)">Roll Call</button>
+      <button class="nav-btn" onclick="switchTab('fees', this)">Fees</button>
+      <button class="nav-btn" onclick="switchTab('tests', this)">Tests</button>
+      <button class="nav-btn" onclick="switchTab('setup', this)">Manage</button>
+    </nav>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
