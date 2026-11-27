@@ -1,4 +1,4 @@
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = "https://elevate-coaching-api.onrender.com";
 
 let absentStudentIds = new Set();
 let currentTestStudents = [];
