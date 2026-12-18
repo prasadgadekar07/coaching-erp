@@ -225,7 +225,12 @@
         <h2 id="p-student-name">Student Name</h2>
         <p id="p-student-meta" class="header-sub">Batch • Roll No</p>
       </div>
-      <select id="p-child-select" class="child-select hidden" onchange="loadParentDashboard()"></select>
+      <div class="header-actions">
+        <select id="p-child-select" class="child-select hidden" onchange="loadParentDashboard()"></select>
+        <button type="button" class="btn-outline-sm" onclick="logout()">
+          Log Out
+        </button>
+      </div>
     </header>
 
     <div class="content-wrap">
