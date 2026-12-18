@@ -197,6 +197,29 @@ def ensure_sqlite_columns() -> None:
             conn.execute(text("ALTER TABLE batches ADD COLUMN teacher_id INTEGER"))
 
 
+def ensure_schema_columns() -> None:
+    if DATABASE_URL.startswith("sqlite"):
+        ensure_sqlite_columns()
+        return
+
+    statements = [
+        "ALTER TABLE teachers ADD COLUMN IF NOT EXISTS upi_id VARCHAR DEFAULT 'elevateclasses@okaxis'",
+        "ALTER TABLE teachers ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+        "ALTER TABLE batches ADD COLUMN IF NOT EXISTS teacher_id INTEGER",
+        "ALTER TABLE students ADD COLUMN IF NOT EXISTS roll_no INTEGER",
+        "ALTER TABLE attendance ADD COLUMN IF NOT EXISTS notified_parent BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE fees ADD COLUMN IF NOT EXISTS due_date VARCHAR DEFAULT '10th'",
+        "ALTER TABLE fees ADD COLUMN IF NOT EXISTS payment_mode VARCHAR",
+        "ALTER TABLE fees ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP",
+    ]
+    for stmt in statements:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(stmt))
+        except Exception as exc:
+            print(f"[MIGRATION-WARN] {stmt} -> {exc}")
+
+
 def seed_defaults(db: Session) -> None:
     for phone, name in DEFAULT_TEACHERS:
         existing = db.query(Teacher).filter(Teacher.phone == phone).first()
@@ -305,7 +328,7 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup():
     Base.metadata.create_all(bind=engine)
-    ensure_sqlite_columns()
+    ensure_schema_columns()
     db = SessionLocal()
     try:
         seed_defaults(db)
