@@ -13,6 +13,15 @@ class Setting(Base):
     pin = Column(String, default="1234")
 
 
+class Teacher(Base):
+    __tablename__ = "teachers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    phone = Column(String, unique=True, index=True, nullable=False)
+    active = Column(Boolean, default=True)
+
+
 class Batch(Base):
     __tablename__ = "batches"
 
@@ -30,6 +39,7 @@ class Student(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     batch_id = Column(Integer, ForeignKey("batches.id"), nullable=False)
+    roll_no = Column(Integer, nullable=True)
     name = Column(String, nullable=False)
     parent_name = Column(String, nullable=False)
     parent_whatsapp = Column(String, nullable=False)
@@ -62,6 +72,7 @@ class Fee(Base):
     month = Column(String, nullable=False)
     amount = Column(Integer, nullable=False)
     status = Column(String, default="PENDING")
+    due_date = Column(Date, nullable=True)
     paid_date = Column(Date, nullable=True)
     payment_mode = Column(String, nullable=True)
 

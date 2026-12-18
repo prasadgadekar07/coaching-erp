@@ -2,239 +2,354 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Elevate Coaching Classes — Faculty Command</title>
-  <link rel="stylesheet" href="style.css" />
-  <link rel="manifest" href="manifest.json" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#1e3a8a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Elevate Coaching Classes</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="logo.png" />
+  <link rel="apple-touch-icon" href="logo.png" />
+  <link rel="stylesheet" href="style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Sora:wght@600;700&display=swap" rel="stylesheet" />
 </head>
 <body>
-  <!-- PIN LOCK SCREEN -->
-  <div id="login-screen" class="login-screen">
-    <div class="login-card">
-      <img src="logo.png" alt="Elevate Coaching Classes Logo" class="brand-logo" />
-      <span class="academy-pill">FACULTY &amp; DIRECTOR PORTAL</span>
-      <h2>Elevate Coaching Classes</h2>
-      <p class="tagline">Focused Learning | Real Results • Classes 1–10 | SSC–CBSE</p>
-      <p class="pin-hint">Enter Faculty PIN to open command center (Default: 1234)</p>
-      <input type="password" id="login-pin" maxlength="6" placeholder="••••" />
-      <button class="btn-primary" onclick="loginWithPin()">Enter Command Center</button>
-      <p id="login-error" class="error-text"></p>
+  <!-- ==================== LOGIN SCREEN ==================== -->
+  <main id="login-screen" class="screen active">
+    <div class="login-hero">
+      <div class="hero-logo-wrap">
+        <img src="logo.png" alt="Elevate Logo" class="hero-logo" />
+        <span class="hero-badge">ELEVATE</span>
+      </div>
+      <h1>Elevate Coaching Classes</h1>
+      <p class="hero-subtitle">Focused Learning, Real Results</p>
+      <div class="hero-pills">
+        <span>Classes 1–10</span>
+        <span>•</span>
+        <span>SSC • CBSE</span>
+      </div>
     </div>
-  </div>
 
-  <!-- MAIN APP -->
-  <div id="main-app" class="app-container hidden">
-    <header class="app-header no-print">
-      <div class="header-brand">
-        <img src="logo.png" alt="Elevate Coaching Classes Logo" class="header-logo" />
-        <div>
-          <h1 id="header-institute-name">Elevate Coaching Classes</h1>
-          <p>Focused Learning | Real Results • Classes 1–10</p>
+    <div class="login-card">
+      <h2>Welcome Back</h2>
+      <p class="muted">Enter your registered mobile number to sign in.</p>
+
+      <div class="phone-input-group">
+        <span class="country-code">+91</span>
+        <input
+          type="tel"
+          id="login-phone"
+          placeholder="9665709076"
+          maxlength="15"
+          autocomplete="tel"
+        />
+      </div>
+
+      <p class="hint-text">We detect if you are a teacher or a parent from this number.</p>
+
+      <button id="btn-get-otp" class="btn-primary full-width" onclick="requestOTP()">
+        Get OTP
+      </button>
+
+      <div id="otp-section" class="otp-section hidden">
+        <label for="login-otp">Enter 4-digit OTP</label>
+        <input
+          type="text"
+          id="login-otp"
+          placeholder="••••"
+          maxlength="6"
+          inputmode="numeric"
+        />
+        <div id="dev-otp-banner" class="dev-otp-banner hidden"></div>
+        <button id="btn-verify-otp" class="btn-success full-width" onclick="verifyOTP()">
+          Verify &amp; Continue
+        </button>
+      </div>
+
+      <div class="role-preview-row">
+        <div class="role-chip">
+          <strong>Teacher</strong>
+          <span>Opens class dashboard</span>
+        </div>
+        <div class="role-chip">
+          <strong>Parent</strong>
+          <span>Opens child progress</span>
         </div>
       </div>
-      <div class="header-meta">
-        <select id="msg-lang-select" class="lang-select" onchange="onLanguageChange()">
-          <option value="en">EN</option>
-          <option value="mr">मराठी</option>
-        </select>
-        <span id="live-date-label">Today</span>
+
+      <p id="login-error" class="error-text hidden"></p>
+      <p class="helper-footer">Number not working? Ask your coaching class to add it.</p>
+    </div>
+  </main>
+
+  <!-- ==================== TEACHER SHELL ==================== -->
+  <div id="teacher-shell" class="screen">
+    <header class="app-header">
+      <div>
+        <span class="eyebrow">ELEVATE</span>
+        <h2 id="t-header-title">Welcome Back</h2>
+        <p id="t-header-sub" class="header-sub">Elevate Teacher</p>
       </div>
+      <button class="icon-btn" title="Switch / Account" onclick="openTeacherTab('account')">👥</button>
     </header>
 
-    <!-- LIVE EXECUTIVE KPI STRIP -->
-    <section class="kpi-strip no-print">
-      <div class="kpi-card">
-        <span class="kpi-label">Active Batches</span>
-        <strong id="kpi-batches" class="kpi-value">0</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Enrolled</span>
-        <strong id="kpi-students" class="kpi-value">0</strong>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Pending Fees</span>
-        <strong id="kpi-pending-fees" class="kpi-value">0</strong>
-      </div>
-    </section>
+    <div class="content-wrap">
+      <!-- HOME -->
+      <section id="t-tab-home" class="tab-panel active">
+        <div class="search-box">
+          <input
+            type="search"
+            id="t-search-input"
+            placeholder="Search student or batch..."
+            oninput="handleTeacherSearch()"
+          />
+          <div id="t-search-results" class="search-results hidden"></div>
+        </div>
 
-    <main class="content">
-      <!-- TAB 1: ATTENDANCE -->
-      <section id="tab-attendance" class="tab-panel active no-print">
-        <div class="card">
-          <div class="card-top-row">
-            <h3>Roll Call &amp; Parent Alerts</h3>
-            <span id="att-counter-pill" class="mini-pill">0 Absent</span>
+        <div class="hero-summary-card">
+          <span class="pill-light">Today</span>
+          <h3 id="t-summary-batches">0 batches today</h3>
+          <p id="t-summary-absent">0 parents were notified about absent students.</p>
+          <button class="btn-light" onclick="openTeacherTab('attendance')">Take attendance</button>
+        </div>
+
+        <div class="fee-card">
+          <div class="fee-card-top">
+            <span class="muted">Fees collected this month</span>
+            <span id="t-fee-pending-badge" class="badge-green">₹0 pending</span>
           </div>
-          <label for="att-batch-select">Select Batch</label>
-          <select id="att-batch-select" onchange="loadBatchStudents()"></select>
-          <div id="batch-summary-bar" class="batch-meta-bar hidden"></div>
+          <div id="t-fee-collected" class="fee-amount">₹0</div>
+          <div class="quick-tiles">
+            <button class="quick-tile" onclick="openTeacherTab('attendance')">Attendance</button>
+            <button class="quick-tile" onclick="openTeacherTab('marks')">Marks</button>
+            <button class="quick-tile" onclick="openTeacherTab('fees')">Fees</button>
+          </div>
         </div>
 
-        <div id="student-att-list">
-          <p class="empty-msg">Select a batch above to begin roll call.</p>
+        <div class="section-head">
+          <h3>Your batches</h3>
+          <div class="row-actions">
+            <button class="btn-link" onclick="openAddStudentModal()">+ Add Student</button>
+            <button class="btn-link" onclick="openModal('modal-batch')">+ New Batch</button>
+          </div>
         </div>
-
-        <button id="submit-att-btn" class="btn-primary hidden" onclick="submitAttendance()">
-          Lock Attendance &amp; Dispatch Alerts
-        </button>
-
-        <div id="absent-alerts-box" class="card alert-card hidden">
-          <h3>Parent Absence Dispatch Queue</h3>
-          <p class="subtext">Tap each parent button or use Send All:</p>
-          <div id="absent-alerts-list"></div>
-        </div>
+        <div id="t-batches-list" class="list-stack"></div>
       </section>
 
-      <!-- TAB 2: FEES -->
-      <section id="tab-fees" class="tab-panel no-print">
-        <div class="card">
-          <div class="row-between">
-            <div>
-              <label for="fee-month">Billing Cycle</label>
-              <input type="month" id="fee-month" onchange="loadFees()" />
-            </div>
-            <div style="text-align:right;">
-              <span id="fee-pending-count" class="badge pending">0 Pending</span>
-              <div style="margin-top:6px;">
-                <button type="button" class="btn-small btn-export" onclick="exportFeesCsv()">Export CSV</button>
-              </div>
-            </div>
-          </div>
-          <div class="fee-metrics-grid">
-            <div class="metric-box">
-              <small>Collected</small>
-              <strong id="fee-collected-amt">₹0</strong>
-            </div>
-            <div class="metric-box">
-              <small>Receivable</small>
-              <strong id="fee-due-amt">₹0</strong>
-            </div>
-          </div>
+      <!-- ATTENDANCE -->
+      <section id="t-tab-attendance" class="tab-panel hidden">
+        <div class="controls-row">
+          <select id="att-batch-select" class="input-field" onchange="loadAttendance()"></select>
+          <input type="date" id="att-date" class="input-field" onchange="loadAttendance()" />
         </div>
-
-        <div id="fees-list">
-          <p class="empty-msg">Loading fee ledger...</p>
+        <div class="row-actions" style="margin-bottom: 10px;">
+          <button class="btn-secondary" onclick="openAddStudentModal(document.getElementById('att-batch-select')?.value)">
+            + Add Student to Batch
+          </button>
+          <button class="btn-link" onclick="openModal('modal-batch')">+ New Batch</button>
         </div>
-      </section>
-
-      <!-- TAB 3: TESTS -->
-      <section id="tab-tests" class="tab-panel no-print">
-        <div class="card">
-          <div class="card-top-row">
-            <h3>Assessment &amp; Report Cards</h3>
-            <button type="button" class="btn-small btn-export" onclick="exportTestsCsv()">Export CSV</button>
-          </div>
-          <select id="test-batch-select" onchange="loadTestStudents()"></select>
-          <input type="text" id="test-name" placeholder="Test Title (e.g., Quadratic Equations Test)" />
-          <div class="two-col">
-            <div>
-              <label for="test-max-marks">Max Marks</label>
-              <input type="number" id="test-max-marks" value="50" oninput="refreshScorePreviews()" />
-            </div>
-            <div>
-              <label>Batch Topper</label>
-              <div id="live-topper-readout" class="topper-box">—</div>
-            </div>
-          </div>
+        <div class="stats-3">
+          <div class="stat-box"><strong id="att-total">0</strong><small>Students</small></div>
+          <div class="stat-box green"><strong id="att-present">0</strong><small>Present</small></div>
+          <div class="stat-box red"><strong id="att-absent">0</strong><small>Absent</small></div>
         </div>
-
-        <div id="test-students-list"></div>
-
-        <button id="broadcast-test-btn" class="btn-primary hidden" onclick="broadcastTestScores()">
-          Generate Parent Report Cards
-        </button>
-
-        <div id="test-links-box" class="card alert-card hidden">
-          <h3>Report Cards Ready to Send</h3>
-          <div id="test-links-list"></div>
-        </div>
-      </section>
-
-      <!-- TAB 4: SETUP & MANAGE -->
-      <section id="tab-setup" class="tab-panel no-print">
-        <div class="card">
-          <h3>Institute &amp; Faculty Settings</h3>
-          <label for="set-institute-name">Institute Name</label>
-          <input type="text" id="set-institute-name" placeholder="Institute Name" />
-          <label for="set-upi-id">Institute UPI ID</label>
-          <input type="text" id="set-upi-id" placeholder="UPI ID (e.g., elevateclasses@okaxis)" />
-          <label for="set-pin">Faculty Access PIN</label>
-          <input type="text" id="set-pin" maxlength="6" placeholder="Dashboard PIN" />
-          <button class="btn-primary" onclick="saveSettings()">Update Institute Profile</button>
-        </div>
-
-        <div class="card">
-          <h3>+ Create Teaching Batch</h3>
-          <input type="text" id="batch-name" placeholder="Batch Name (e.g., 10th SSC - Maths)" />
-          <input type="text" id="batch-timing" placeholder="Timing (e.g., 5:00 PM - 6:15 PM)" />
-          <input type="number" id="batch-fee" placeholder="Monthly Fee in ₹ (e.g., 1500)" />
-          <button class="btn-primary" onclick="createBatch()">Save Batch</button>
-          <div id="batches-manage-list" class="manage-list"></div>
-        </div>
-
-        <div class="card">
-          <h3>+ Enroll Single Student</h3>
-          <select id="student-batch-select" onchange="loadManageStudents()"></select>
-          <input type="text" id="student-name" placeholder="Student Full Name" />
-          <input type="text" id="parent-name" placeholder="Parent / Guardian Name" />
-          <input type="tel" id="parent-whatsapp" placeholder="Parent WhatsApp (10 digits)" />
-          <button class="btn-primary" onclick="addStudent()">Enroll Student</button>
-        </div>
-
-        <div class="card">
-          <h3>Bulk Student Paste / Import</h3>
-          <p class="subtext" style="text-align:left;margin-top:0;">
-            One student per line: <code>Student Name, Parent Name, 10-Digit Phone</code>
-          </p>
-          <textarea
-            id="bulk-students-input"
-            rows="4"
-            placeholder="Aarav Patil, Rajesh Patil, 9876543210&#10;Diya Deshmukh, Anil Deshmukh, 9822334455"
-          ></textarea>
-          <button type="button" class="btn-primary" onclick="importBulkStudents()">
-            Import Students to Selected Batch
+        <div id="att-list" class="list-stack"></div>
+        <div class="sticky-action">
+          <button class="btn-primary full-width" id="btn-save-att" onclick="saveAttendance()">
+            Save attendance &amp; notify absent
           </button>
         </div>
+      </section>
 
-        <div class="card">
-          <h3>Batch Student Directory</h3>
-          <div id="students-manage-list" class="manage-list">
-            <p class="empty-msg">Select a batch above to view, edit, or remove students.</p>
-          </div>
+      <!-- MARKS -->
+      <section id="t-tab-marks" class="tab-panel hidden">
+        <div class="controls-row">
+          <select id="marks-batch-select" class="input-field" onchange="loadMarks()"></select>
+          <input type="text" id="marks-test-name" class="input-field" value="Unit Test 1" onchange="loadMarks()" />
+        </div>
+        <div class="controls-row">
+          <input type="number" id="marks-max" class="input-field" value="50" min="1" placeholder="Max marks" />
+          <input type="date" id="marks-date" class="input-field" />
+        </div>
+        <div id="marks-list" class="list-stack"></div>
+        <div class="sticky-action">
+          <button class="btn-primary full-width" onclick="saveMarks()">Save marks</button>
         </div>
       </section>
 
-      <!-- PRINTABLE RECEIPT MODAL -->
-      <div id="receipt-modal" class="receipt-overlay hidden">
-        <div class="receipt-box" id="printable-receipt">
-          <div class="receipt-header">
-            <img src="logo.png" alt="Elevate Coaching Classes Logo" class="receipt-logo" />
-            <h2 id="rcp-institute">Elevate Coaching Classes</h2>
-            <p class="rcp-sub">Focused Learning | Real Results</p>
-            <span class="rcp-badge">OFFICIAL FEE RECEIPT</span>
-          </div>
-          <div class="receipt-body" id="rcp-details"></div>
-          <div class="receipt-footer-row">
-            <div class="receipt-stamp">FEE PAID</div>
-            <div class="auth-sign">Authorized Signatory</div>
-          </div>
-          <div class="receipt-actions no-print">
-            <button class="btn-primary" onclick="window.print()">Print / Save PDF</button>
-            <button class="btn-secondary" onclick="closeReceipt()">Close</button>
-          </div>
+      <!-- FEES -->
+      <section id="t-tab-fees" class="tab-panel hidden">
+        <div class="controls-row">
+          <select id="fees-batch-select" class="input-field" onchange="loadFees()"></select>
+          <input type="month" id="fees-month" class="input-field" onchange="loadFees()" />
         </div>
-      </div>
-    </main>
+        <div class="stats-2">
+          <div class="stat-box green"><strong id="fees-collected-val">₹0</strong><small>Collected</small></div>
+          <div class="stat-box amber"><strong id="fees-pending-val">₹0</strong><small>Pending</small></div>
+        </div>
+        <div id="fees-list" class="list-stack"></div>
+      </section>
 
-    <nav class="bottom-nav no-print">
-      <button class="nav-btn active" onclick="switchTab('attendance', this)">Roll Call</button>
-      <button class="nav-btn" onclick="switchTab('fees', this)">Fees</button>
-      <button class="nav-btn" onclick="switchTab('tests', this)">Tests</button>
-      <button class="nav-btn" onclick="switchTab('setup', this)">Manage</button>
+      <!-- ACCOUNT -->
+      <section id="t-tab-account" class="tab-panel hidden">
+        <div class="card">
+          <h3>Institute &amp; Teacher Settings</h3>
+          <label class="field-label">Teacher Name</label>
+          <input type="text" id="acc-name" class="input-field" />
+          <label class="field-label">Mobile Number</label>
+          <input type="tel" id="acc-phone" class="input-field" />
+          <label class="field-label">UPI ID for Fee Collection</label>
+          <input type="text" id="acc-upi" class="input-field" placeholder="elevateclasses@okaxis" />
+          <button class="btn-primary full-width" style="margin-top: 12px;" onclick="saveAccount()">
+            Save changes
+          </button>
+        </div>
+        <button class="btn-danger full-width" onclick="logout()">Log out</button>
+      </section>
+    </div>
+
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="home" onclick="openTeacherTab('home')">Home</button>
+      <button class="nav-btn" data-tab="attendance" onclick="openTeacherTab('attendance')">Attendance</button>
+      <button class="nav-btn" data-tab="marks" onclick="openTeacherTab('marks')">Marks</button>
+      <button class="nav-btn" data-tab="fees" onclick="openTeacherTab('fees')">Fees</button>
+      <button class="nav-btn" data-tab="account" onclick="openTeacherTab('account')">Account</button>
     </nav>
   </div>
 
+  <!-- ==================== PARENT SHELL ==================== -->
+  <div id="parent-shell" class="screen">
+    <header class="app-header">
+      <div>
+        <span class="eyebrow">ELEVATE</span>
+        <h2 id="p-student-name">Student Name</h2>
+        <p id="p-student-meta" class="header-sub">Batch • Roll No</p>
+      </div>
+      <select id="p-child-select" class="child-select hidden" onchange="loadParentDashboard()"></select>
+    </header>
+
+    <div class="content-wrap">
+      <!-- HOME -->
+      <section id="p-tab-home" class="tab-panel active">
+        <div id="p-alert-banner" class="alert-banner hidden"></div>
+
+        <div class="hero-summary-card">
+          <span class="pill-light">This Month</span>
+          <h3 id="p-att-pct">100% Attendance</h3>
+          <p id="p-att-sub">Consistent class participation</p>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <h3>Latest Test Marks</h3>
+            <button class="btn-link" onclick="openParentTab('marks')">View all</button>
+          </div>
+          <div id="p-home-marks" class="list-stack"></div>
+        </div>
+
+        <div class="fee-card">
+          <div class="fee-card-top">
+            <span class="muted">Current Month Fee</span>
+            <span id="p-fee-status-badge" class="badge-amber">PENDING</span>
+          </div>
+          <div id="p-fee-amount" class="fee-amount">₹1,500</div>
+          <p id="p-fee-due" class="muted">Due by 10th</p>
+          <button class="btn-primary full-width" style="margin-top: 10px;" onclick="openParentTab('fees')">
+            Pay via UPI
+          </button>
+        </div>
+      </section>
+
+      <!-- ATTENDANCE -->
+      <section id="p-tab-attendance" class="tab-panel hidden">
+        <div class="card">
+          <h3>Attendance History</h3>
+          <div id="p-att-list" class="list-stack"></div>
+        </div>
+      </section>
+
+      <!-- MARKS -->
+      <section id="p-tab-marks" class="tab-panel hidden">
+        <div class="card">
+          <h3>Test Scores</h3>
+          <div id="p-marks-list" class="list-stack"></div>
+        </div>
+      </section>
+
+      <!-- FEES -->
+      <section id="p-tab-fees" class="tab-panel hidden">
+        <div class="card">
+          <h3>Pay Fees via UPI</h3>
+          <p id="p-upi-display" class="muted"></p>
+          <a id="p-upi-link" class="btn-success full-width block-center" href="#">Open UPI App</a>
+          <button class="btn-secondary full-width" style="margin-top: 8px;" onclick="copyUpiId()">Copy UPI ID</button>
+        </div>
+        <div class="card">
+          <h3>Fee History</h3>
+          <div id="p-fee-history" class="list-stack"></div>
+        </div>
+      </section>
+    </div>
+
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="home" onclick="openParentTab('home')">Home</button>
+      <button class="nav-btn" data-tab="attendance" onclick="openParentTab('attendance')">Attendance</button>
+      <button class="nav-btn" data-tab="marks" onclick="openParentTab('marks')">Marks</button>
+      <button class="nav-btn" data-tab="fees" onclick="openParentTab('fees')">Fees</button>
+    </nav>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+  <div id="modal-batch" class="modal hidden">
+    <div class="modal-card">
+      <h3>Create New Batch</h3>
+      <form id="form-add-batch" onsubmit="createBatch(event)">
+        <label class="field-label">Batch Name</label>
+        <input type="text" id="batch-name" class="input-field" required placeholder="e.g. 10th CBSE" />
+        <label class="field-label">Timing</label>
+        <input type="text" id="batch-timing" class="input-field" value="4:00 PM - 6:00 PM" required />
+        <label class="field-label">Monthly Fee (₹)</label>
+        <input type="number" id="batch-fee" class="input-field" value="1500" min="100" required />
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeModal('modal-batch')">Cancel</button>
+          <button type="submit" class="btn-primary">Create Batch</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-student" class="modal hidden">
+    <div class="modal-card">
+      <h3>Add Student</h3>
+      <form id="form-add-student" onsubmit="submitAddStudent(event)">
+        <label class="field-label">Batch</label>
+        <select id="student-batch-id" class="input-field" required></select>
+        <label class="field-label">Roll No (optional)</label>
+        <input type="number" id="student-roll-no" class="input-field" min="1" placeholder="Auto if blank" />
+        <label class="field-label">Student Name</label>
+        <input type="text" id="student-name" class="input-field" required placeholder="e.g. Aarav Patil" />
+        <label class="field-label">Parent Name</label>
+        <input type="text" id="student-parent-name" class="input-field" required placeholder="e.g. Rajesh Patil" />
+        <label class="field-label">Parent WhatsApp (10 digits)</label>
+        <input type="tel" id="student-parent-phone" class="input-field" required placeholder="9876543210" />
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeModal('modal-student')">Cancel</button>
+          <button type="submit" class="btn-primary">Save Student</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PWA INSTALL BAR -->
+  <div id="install-banner" class="install-banner hidden">
+    <div>
+      <strong>Install Elevate App</strong>
+      <small>Add to home screen for 1-tap access</small>
+    </div>
+    <button class="btn-light-sm" onclick="installPWA()">Install</button>
+  </div>
+
   <script src="app.js"></script>
+  <script src="fx.js"></script>
 </body>
 </html>

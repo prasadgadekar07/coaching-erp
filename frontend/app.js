@@ -1,756 +1,884 @@
-const API_URL = "https://elevate-coaching-api.onrender.com";
+const API_BASE =
+  window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost"
+    ? "http://127.0.0.1:8000"
+    : window.location.origin;
 
-let absentStudentIds = new Set();
-let currentTestStudents = [];
-let currentFeesData = [];
-let allBatches = [];
-let activeWaQueue = [];
-let waQueueTimer = null;
+const STORAGE_KEY = "elevate_erp_session_v2";
 
-window.onload = () => {
-  const now = new Date();
-  document.getElementById("fee-month").value = `${now.getFullYear()}-${String(
-    now.getMonth() + 1
-  ).padStart(2, "0")}`;
-  document.getElementById("live-date-label").innerText = now.toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-  });
+let session = loadSession();
+let pendingPhone = "";
+let cachedBatches = [];
+window.cachedBatches = cachedBatches;
+let currentAttendanceRows = [];
+let currentMarksRows = [];
+let currentParentData = null;
+let deferredInstallPrompt = null;
 
-  if (sessionStorage.getItem("cp_auth") === "1") {
-    unlockApp();
-  }
-};
-
-function getMsgLang() {
-  return document.getElementById("msg-lang-select")?.value || "en";
-}
-
-function onLanguageChange() {
-  if (document.getElementById("tab-fees").classList.contains("active")) {
-    loadFees();
+function loadSession() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+  } catch {
+    return null;
   }
 }
 
-async function loginWithPin() {
-  const pin = document.getElementById("login-pin").value.trim();
-  const errorEl = document.getElementById("login-error");
-  errorEl.innerText = "";
-
-  const res = await fetch(`${API_URL}/auth/verify-pin`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pin }),
-  });
-
-  if (!res.ok) {
-    errorEl.innerText = "Invalid Faculty PIN. Try again.";
-    return;
-  }
-
-  const data = await res.json();
-  sessionStorage.setItem("cp_auth", "1");
-  document.getElementById("header-institute-name").innerText = data.institute_name;
-  unlockApp();
+function saveSession(data) {
+  session = data;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
-function unlockApp() {
-  document.getElementById("login-screen").classList.add("hidden");
-  document.getElementById("main-app").classList.remove("hidden");
-  loadSettings();
-  loadBatches();
-  refreshKpis();
+function clearSession() {
+  session = null;
+  localStorage.removeItem(STORAGE_KEY);
 }
 
-async function refreshKpis() {
-  const month = document.getElementById("fee-month").value;
-  const [batchesRes, feesRes] = await Promise.all([
-    fetch(`${API_URL}/batches`),
-    fetch(`${API_URL}/fees?month=${month}&lang=${getMsgLang()}`),
-  ]);
-  const batches = await batchesRes.json();
-  const fees = await feesRes.json();
-
-  const pendingCount = fees.filter((f) => f.status === "PENDING").length;
-  document.getElementById("kpi-batches").innerText = batches.length;
-  document.getElementById("kpi-students").innerText = fees.length;
-  document.getElementById("kpi-pending-fees").innerText = pendingCount;
+function normalizePhoneInput(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
-function switchTab(tabName, btn) {
-  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-  document.getElementById(`tab-${tabName}`).classList.add("active");
-  btn.classList.add("active");
-
-  refreshKpis();
-  if (tabName === "fees") loadFees();
-  if (tabName === "attendance" || tabName === "tests" || tabName === "setup") loadBatches();
-}
-
-// --- SETTINGS ---
-async function loadSettings() {
-  const res = await fetch(`${API_URL}/settings`);
-  const s = await res.json();
-  document.getElementById("header-institute-name").innerText = s.institute_name;
-  document.getElementById("set-institute-name").value = s.institute_name;
-  document.getElementById("set-upi-id").value = s.upi_id;
-  document.getElementById("set-pin").value = s.pin;
-}
-
-async function saveSettings() {
-  const institute_name = document.getElementById("set-institute-name").value.trim();
-  const upi_id = document.getElementById("set-upi-id").value.trim();
-  const pin = document.getElementById("set-pin").value.trim();
-
-  if (!institute_name || !upi_id || !pin) {
-    alert("Complete all institute settings fields.");
-    return;
-  }
-
-  await fetch(`${API_URL}/settings`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ institute_name, upi_id, pin }),
-  });
-
-  document.getElementById("header-institute-name").innerText = institute_name;
-  alert("Institute profile updated.");
-}
-
-// --- BATCHES & STUDENTS (CREATE, EDIT, DELETE, BULK IMPORT) ---
-async function loadBatches() {
-  const res = await fetch(`${API_URL}/batches`);
-  allBatches = await res.json();
-
-  ["att-batch-select", "test-batch-select", "student-batch-select"].forEach((id) => {
-    const sel = document.getElementById(id);
-    const prevVal = sel.value;
-    sel.innerHTML = `<option value="">-- Choose Batch --</option>`;
-    allBatches.forEach((b) => {
-      sel.innerHTML += `<option value="${b.id}">${b.name} • ${b.timing} (₹${b.monthly_fee})</option>`;
-    });
-    if (prevVal) sel.value = prevVal;
-  });
-
-  renderBatchesManageList();
-  loadManageStudents();
-  refreshKpis();
-}
-
-function renderBatchesManageList() {
-  const box = document.getElementById("batches-manage-list");
-  if (!box) return;
-  if (!allBatches.length) {
-    box.innerHTML = `<p class="empty-msg">No batches created yet.</p>`;
-    return;
-  }
-
-  box.innerHTML = allBatches
-    .map(
-      (b) => `
-      <div class="manage-item">
-        <div>
-          <strong>${b.name}</strong><br/>
-          <small style="color:#475569;">${b.timing} • ₹${b.monthly_fee}/mo</small>
-        </div>
-        <div class="manage-actions">
-          <button type="button" class="btn-small btn-edit" onclick="editBatch(${b.id})">Edit</button>
-          <button type="button" class="btn-small btn-danger" onclick="deleteBatch(${b.id})">Delete</button>
-        </div>
-      </div>
-    `
-    )
-    .join("");
-}
-
-async function createBatch() {
-  const name = document.getElementById("batch-name").value.trim();
-  const timing = document.getElementById("batch-timing").value.trim();
-  const monthly_fee = parseInt(document.getElementById("batch-fee").value);
-
-  if (!name || !timing || !monthly_fee) return alert("Enter batch name, timing, and fee.");
-
-  await fetch(`${API_URL}/batches`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, timing, monthly_fee }),
-  });
-
-  document.getElementById("batch-name").value = "";
-  document.getElementById("batch-timing").value = "";
-  document.getElementById("batch-fee").value = "";
-  await loadBatches();
-  alert("Batch created.");
-}
-
-async function editBatch(batchId) {
-  const batch = allBatches.find((b) => b.id === batchId);
-  if (!batch) return;
-
-  const name = prompt("Batch Name:", batch.name);
-  if (name === null || !name.trim()) return;
-  const timing = prompt("Batch Timing:", batch.timing);
-  if (timing === null || !timing.trim()) return;
-  const feeStr = prompt("Monthly Fee (₹):", String(batch.monthly_fee));
-  const monthly_fee = parseInt(feeStr);
-  if (!monthly_fee) return;
-
-  await fetch(`${API_URL}/batches/${batchId}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: name.trim(), timing: timing.trim(), monthly_fee }),
-  });
-
-  await loadBatches();
-  alert("Batch updated.");
-}
-
-async function deleteBatch(batchId) {
-  if (!confirm("Delete this batch and its enrolled students/records?")) return;
-  await fetch(`${API_URL}/batches/${batchId}`, { method: "DELETE" });
-  await loadBatches();
-  alert("Batch deleted.");
-}
-
-async function addStudent() {
-  const batch_id = parseInt(document.getElementById("student-batch-select").value);
-  const name = document.getElementById("student-name").value.trim();
-  const parent_name = document.getElementById("parent-name").value.trim();
-  const parent_whatsapp = document.getElementById("parent-whatsapp").value.trim();
-
-  if (!batch_id || !name || !parent_name || !parent_whatsapp) {
-    return alert("Complete all student enrollment fields.");
-  }
-
-  await fetch(`${API_URL}/students`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ batch_id, name, parent_name, parent_whatsapp }),
-  });
-
-  document.getElementById("student-name").value = "";
-  document.getElementById("parent-name").value = "";
-  document.getElementById("parent-whatsapp").value = "";
-  await loadManageStudents();
-  await refreshKpis();
-  alert("Student enrolled.");
-}
-
-async function importBulkStudents() {
-  const batch_id = parseInt(document.getElementById("student-batch-select").value);
-  const rawText = document.getElementById("bulk-students-input").value.trim();
-
-  if (!batch_id) return alert("Choose a batch first.");
-  if (!rawText) return alert("Paste at least one student line.");
-
-  const students = rawText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
+function initials(name) {
+  return (name || "ST")
+    .split(" ")
     .filter(Boolean)
-    .map((line) => {
-      const parts = line.split(",").map((p) => p.trim());
-      return {
-        name: parts[0] || "",
-        parent_name: parts[1] || "Parent",
-        parent_whatsapp: parts[2] || "",
-      };
-    })
-    .filter((s) => s.name && s.parent_whatsapp);
-
-  if (!students.length) {
-    return alert("Format each line as: Student Name, Parent Name, 10-Digit Phone");
-  }
-
-  const res = await fetch(`${API_URL}/students/bulk`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ batch_id, students }),
-  });
-  const data = await res.json();
-
-  document.getElementById("bulk-students-input").value = "";
-  await loadManageStudents();
-  await refreshKpis();
-  alert(`${data.added_count} students imported.`);
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("");
 }
 
-async function loadManageStudents() {
-  const batchId = document.getElementById("student-batch-select").value;
-  const box = document.getElementById("students-manage-list");
+async function api(path, opts = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(opts.headers || {}),
+    },
+    ...opts,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function showScreen(screenId) {
+  document.querySelectorAll(".screen").forEach((el) => el.classList.remove("active"));
+  document.getElementById(screenId)?.classList.add("active");
+}
+
+function openModal(id) {
+  document.getElementById(id)?.classList.remove("hidden");
+}
+
+function closeModal(id) {
+  document.getElementById(id)?.classList.add("hidden");
+}
+
+function setLoginError(msg = "") {
+  const el = document.getElementById("login-error");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  } else {
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+}
+
+// ==================== AUTH ====================
+async function requestOTP() {
+  const rawPhone = document.getElementById("login-phone")?.value || "";
+  const phone = normalizePhoneInput(rawPhone);
+  setLoginError("");
+
+  if (phone.length !== 10) {
+    setLoginError("Enter a valid 10-digit mobile number.");
+    return;
+  }
+
+  const btn = document.getElementById("btn-get-otp");
+  try {
+    if (btn) btn.disabled = true;
+    const data = await api("/api/auth/request-otp", {
+      method: "POST",
+      body: JSON.stringify({ phone }),
+    });
+
+    pendingPhone = phone;
+    document.getElementById("otp-section")?.classList.remove("hidden");
+
+    const banner = document.getElementById("dev-otp-banner");
+    if (banner && data.dev_otp) {
+      banner.textContent = `Dev OTP (${data.detected_role}): ${data.dev_otp}`;
+      banner.classList.remove("hidden");
+    }
+
+    const otpInput = document.getElementById("login-otp");
+    if (otpInput && data.dev_otp) {
+      otpInput.value = data.dev_otp;
+    }
+  } catch (err) {
+    setLoginError(err.message || "Could not send OTP.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function verifyOTP() {
+  const otp = (document.getElementById("login-otp")?.value || "").trim();
+  const phone = pendingPhone || normalizePhoneInput(document.getElementById("login-phone")?.value || "");
+  setLoginError("");
+
+  if (!phone || !otp) {
+    setLoginError("Enter both mobile number and OTP.");
+    return;
+  }
+
+  const btn = document.getElementById("btn-verify-otp");
+  try {
+    if (btn) btn.disabled = true;
+    const data = await api("/api/auth/verify-otp", {
+      method: "POST",
+      body: JSON.stringify({ phone, otp }),
+    });
+
+    saveSession(data);
+    await routeAuthenticatedSession();
+  } catch (err) {
+    setLoginError(err.message || "OTP verification failed.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function routeAuthenticatedSession() {
+  if (!session) {
+    showScreen("login-screen");
+    return;
+  }
+
+  if (session.role === "teacher") {
+    showScreen("teacher-shell");
+    initDefaultDates();
+    await loadTeacherDashboard();
+    openTeacherTab("home");
+  } else if (session.role === "parent") {
+    showScreen("parent-shell");
+    setupParentChildrenSelector();
+    await loadParentDashboard();
+    openParentTab("home");
+  } else {
+    clearSession();
+    showScreen("login-screen");
+  }
+}
+
+function logout() {
+  clearSession();
+  pendingPhone = "";
+  document.getElementById("otp-section")?.classList.add("hidden");
+  document.getElementById("dev-otp-banner")?.classList.add("hidden");
+  const otpInput = document.getElementById("login-otp");
+  if (otpInput) otpInput.value = "";
+  setLoginError("");
+  showScreen("login-screen");
+}
+
+// ==================== TEACHER NAVIGATION ====================
+function initDefaultDates() {
+  const today = new Date();
+  const yyyy = today.getFullYear();
+  const mm = String(today.getMonth() + 1).padStart(2, "0");
+  const dd = String(today.getDate()).padStart(2, "0");
+
+  const attDate = document.getElementById("att-date");
+  if (attDate && !attDate.value) attDate.value = `${yyyy}-${mm}-${dd}`;
+
+  const marksDate = document.getElementById("marks-date");
+  if (marksDate && !marksDate.value) marksDate.value = `${yyyy}-${mm}-${dd}`;
+
+  const feesMonth = document.getElementById("fees-month");
+  if (feesMonth && !feesMonth.value) feesMonth.value = `${yyyy}-${mm}`;
+}
+
+function openTeacherTab(tabName) {
+  document.querySelectorAll("#teacher-shell .tab-panel").forEach((panel) => {
+    panel.classList.add("hidden");
+    panel.classList.remove("active");
+  });
+  const target = document.getElementById(`t-tab-${tabName}`);
+  if (target) {
+    target.classList.remove("hidden");
+    target.classList.add("active");
+  }
+
+  document.querySelectorAll("#teacher-shell .nav-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+
+  if (tabName === "home") loadTeacherDashboard();
+  if (tabName === "attendance") loadAttendance();
+  if (tabName === "marks") loadMarks();
+  if (tabName === "fees") loadFees();
+}
+
+function syncBatchSelects(batches, preferredId = null) {
+  const currentAtt = preferredId || document.getElementById("att-batch-select")?.value;
+  const currentMarks = preferredId || document.getElementById("marks-batch-select")?.value;
+  const currentFees = preferredId || document.getElementById("fees-batch-select")?.value;
+
+  const buildOptions = (selectedVal) =>
+    batches
+      .map(
+        (b) =>
+          `<option value="${b.id}" ${String(b.id) === String(selectedVal) ? "selected" : ""}>${escapeHtml(b.name)}</option>`
+      )
+      .join("");
+
+  const attSel = document.getElementById("att-batch-select");
+  const marksSel = document.getElementById("marks-batch-select");
+  const feesSel = document.getElementById("fees-batch-select");
+
+  if (attSel) attSel.innerHTML = buildOptions(currentAtt || batches[0]?.id || "");
+  if (marksSel) marksSel.innerHTML = buildOptions(currentMarks || batches[0]?.id || "");
+  if (feesSel) feesSel.innerHTML = buildOptions(currentFees || batches[0]?.id || "");
+}
+
+async function loadTeacherDashboard() {
+  const teacherId = session?.user?.id;
+  const query = teacherId ? `?teacher_id=${encodeURIComponent(teacherId)}` : "";
+  const data = await api(`/api/teacher/dashboard${query}`);
+
+  cachedBatches = data.batches || [];
+  window.cachedBatches = cachedBatches;
+
+  const displayName = session?.user?.name || data.teacher_name || "Elevate Teacher";
+  document.getElementById("t-header-title").textContent = "Welcome Back";
+  document.getElementById("t-header-sub").textContent = displayName;
+
+  document.getElementById("t-summary-batches").textContent = `${data.batches_count} batches today`;
+  document.getElementById("t-summary-absent").textContent =
+    `${data.absent_today} parents were notified about absent students.`;
+
+  document.getElementById("t-fee-collected").textContent =
+    `₹${Number(data.fees_collected_month || 0).toLocaleString("en-IN")}`;
+  document.getElementById("t-fee-pending-badge").textContent =
+    `₹${Number(data.fees_pending_month || 0).toLocaleString("en-IN")} pending`;
+
+  const listEl = document.getElementById("t-batches-list");
+  if (listEl) {
+    if (!cachedBatches.length) {
+      listEl.innerHTML = `<div class="empty-state">No batches yet. Tap "+ New Batch" to create one.</div>`;
+    } else {
+      listEl.innerHTML = cachedBatches
+        .map(
+          (b) => `
+          <div class="list-card clickable" onclick="openBatchInAttendance(${b.id})">
+            <div>
+              <strong>${escapeHtml(b.name)}</strong>
+              <div class="muted">${b.student_count} students • ${escapeHtml(b.timing)}</div>
+            </div>
+            <span class="chev">→</span>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
+
+  const accName = document.getElementById("acc-name");
+  const accPhone = document.getElementById("acc-phone");
+  const accUpi = document.getElementById("acc-upi");
+  if (accName) accName.value = displayName;
+  if (accPhone) accPhone.value = session?.user?.phone || data.teacher_phone || "";
+  if (accUpi) accUpi.value = data.upi_id || "elevateclasses@okaxis";
+
+  syncBatchSelects(cachedBatches);
+}
+
+function openBatchInAttendance(batchId) {
+  const attSel = document.getElementById("att-batch-select");
+  if (attSel) attSel.value = String(batchId);
+  openTeacherTab("attendance");
+}
+
+// ==================== SEARCH ====================
+let searchTimer = null;
+function handleTeacherSearch() {
+  clearTimeout(searchTimer);
+  const q = (document.getElementById("t-search-input")?.value || "").trim();
+  const box = document.getElementById("t-search-results");
   if (!box) return;
 
+  if (!q) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+
+  searchTimer = setTimeout(async () => {
+    const ql = q.toLowerCase();
+    const matchedBatches = cachedBatches.filter((b) => b.name.toLowerCase().includes(ql));
+    const matchedStudents = await api(`/api/students?search=${encodeURIComponent(q)}`).catch(() => []);
+
+    const batchHtml = matchedBatches.map(
+      (b) => `<div class="search-item" onclick="openBatchInAttendance(${b.id})">
+        <strong>${escapeHtml(b.name)}</strong> <small>Batch</small>
+      </div>`
+    );
+    const studentHtml = matchedStudents.map(
+      (s) => `<div class="search-item" onclick="openBatchInAttendance(${s.batch_id})">
+        <strong>${escapeHtml(s.name)}</strong> <small>${escapeHtml(s.batch_name)} • ${s.attendance_pct}%</small>
+      </div>`
+    );
+
+    const combined = [...batchHtml, ...studentHtml];
+    box.innerHTML = combined.length ? combined.join("") : `<div class="search-item muted">No matches</div>`;
+    box.classList.remove("hidden");
+  }, 200);
+}
+
+// ==================== BATCHES & STUDENTS ====================
+async function createBatch(event) {
+  event.preventDefault();
+  const payload = {
+    name: document.getElementById("batch-name").value.trim(),
+    timing: document.getElementById("batch-timing").value.trim(),
+    monthly_fee: Number(document.getElementById("batch-fee").value || 1500),
+    teacher_id: session?.user?.id || null,
+  };
+
+  try {
+    const created = await api("/api/batches", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+
+    document.getElementById("form-add-batch")?.reset();
+    closeModal("modal-batch");
+    await loadTeacherDashboard();
+    syncBatchSelects(cachedBatches, created.id);
+    if (!document.getElementById("t-tab-attendance")?.classList.contains("hidden")) {
+      await loadAttendance();
+    }
+    alert(`Batch "${created.name}" created.`);
+  } catch (err) {
+    alert(err.message || "Could not create batch.");
+  }
+}
+
+async function openAddStudentModal(preferredBatchId = null) {
+  if (!cachedBatches.length) {
+    await loadTeacherDashboard();
+  }
+
+  const batches = window.cachedBatches || cachedBatches || [];
+  if (!batches.length) {
+    alert("Create a batch first using + New Batch.");
+    return;
+  }
+
+  const activeBatch =
+    preferredBatchId ||
+    document.getElementById("att-batch-select")?.value ||
+    batches[0].id;
+
+  const select = document.getElementById("student-batch-id");
+  if (select) {
+    select.innerHTML = batches
+      .map(
+        (b) =>
+          `<option value="${b.id}" ${String(b.id) === String(activeBatch) ? "selected" : ""}>${escapeHtml(b.name)}</option>`
+      )
+      .join("");
+  }
+
+  openModal("modal-student");
+}
+
+async function submitAddStudent(event) {
+  event.preventDefault();
+  const batchId = Number(document.getElementById("student-batch-id")?.value);
+  const rollRaw = (document.getElementById("student-roll-no")?.value || "").trim();
+  const name = (document.getElementById("student-name")?.value || "").trim();
+  const parentName = (document.getElementById("student-parent-name")?.value || "").trim();
+  const parentPhone = normalizePhoneInput(document.getElementById("student-parent-phone")?.value || "");
+
+  if (!batchId || !name || !parentName || parentPhone.length !== 10) {
+    alert("Fill all required fields and enter a valid 10-digit parent WhatsApp number.");
+    return;
+  }
+
+  try {
+    await api("/api/students", {
+      method: "POST",
+      body: JSON.stringify({
+        batch_id: batchId,
+        roll_no: rollRaw ? Number(rollRaw) : null,
+        name,
+        parent_name: parentName,
+        parent_whatsapp: parentPhone,
+      }),
+    });
+
+    document.getElementById("form-add-student")?.reset();
+    closeModal("modal-student");
+
+    await loadTeacherDashboard();
+    syncBatchSelects(cachedBatches, batchId);
+
+    if (!document.getElementById("t-tab-attendance")?.classList.contains("hidden")) {
+      await loadAttendance();
+    }
+    if (!document.getElementById("t-tab-marks")?.classList.contains("hidden")) {
+      await loadMarks();
+    }
+    if (!document.getElementById("t-tab-fees")?.classList.contains("hidden")) {
+      await loadFees();
+    }
+    alert(`Added ${name}.`);
+  } catch (err) {
+    alert(err.message || "Could not add student.");
+  }
+}
+
+// ==================== ATTENDANCE ====================
+async function loadAttendance() {
+  if (!cachedBatches.length) {
+    await loadTeacherDashboard();
+  }
+  const batchId = document.getElementById("att-batch-select")?.value;
+  const attDate = document.getElementById("att-date")?.value;
   if (!batchId) {
-    box.innerHTML = `<p class="empty-msg">Select a batch above to view, edit, or remove students.</p>`;
+    currentAttendanceRows = [];
+    renderAttendance();
     return;
   }
 
-  const res = await fetch(`${API_URL}/batches/${batchId}/students`);
-  const students = await res.json();
+  const qs = new URLSearchParams({ batch_id: batchId });
+  if (attDate) qs.set("att_date", attDate);
+  currentAttendanceRows = await api(`/api/attendance?${qs.toString()}`);
+  renderAttendance();
+}
 
-  if (!students.length) {
-    box.innerHTML = `<p class="empty-msg">No students in this batch yet.</p>`;
+function renderAttendance() {
+  const total = currentAttendanceRows.length;
+  const present = currentAttendanceRows.filter((r) => r.status === "PRESENT").length;
+  const absent = total - present;
+
+  document.getElementById("att-total").textContent = String(total);
+  document.getElementById("att-present").textContent = String(present);
+  document.getElementById("att-absent").textContent = String(absent);
+
+  const listEl = document.getElementById("att-list");
+  if (!listEl) return;
+
+  if (!total) {
+    listEl.innerHTML = `<div class="empty-state">No students in this batch yet. Tap "+ Add Student to Batch" above.</div>`;
     return;
   }
 
-  box.innerHTML = students
+  listEl.innerHTML = currentAttendanceRows
+    .map((row, idx) => {
+      const isPresent = row.status === "PRESENT";
+      return `
+        <div class="list-card">
+          <div class="student-meta">
+            <span class="avatar">${initials(row.name)}</span>
+            <div>
+              <strong>${escapeHtml(row.name)}</strong>
+              <div class="muted">Roll ${row.roll_no ?? idx + 1} • ${escapeHtml(row.parent_whatsapp || "")}</div>
+            </div>
+          </div>
+          <div class="seg-toggle">
+            <button class="seg-btn ${isPresent ? "active-present" : ""}" onclick="setAttStatus(${row.student_id}, 'PRESENT')">P</button>
+            <button class="seg-btn ${!isPresent ? "active-absent" : ""}" onclick="setAttStatus(${row.student_id}, 'ABSENT')">A</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function setAttStatus(studentId, status) {
+  const row = currentAttendanceRows.find((r) => r.student_id === studentId);
+  if (row) {
+    row.status = status;
+    renderAttendance();
+  }
+}
+
+async function saveAttendance() {
+  const batchId = Number(document.getElementById("att-batch-select")?.value);
+  const attDate = document.getElementById("att-date")?.value;
+  if (!batchId || !attDate || !currentAttendanceRows.length) return;
+
+  try {
+    const res = await api("/api/attendance/bulk", {
+      method: "POST",
+      body: JSON.stringify({
+        batch_id: batchId,
+        date: attDate,
+        records: currentAttendanceRows.map((r) => ({
+          student_id: r.student_id,
+          status: r.status,
+        })),
+      }),
+    });
+
+    const absentNames = (res.absent_students || []).map((s) => s.name).join(", ");
+    alert(
+      absentNames
+        ? `Saved ${res.saved} records. Absent: ${absentNames}`
+        : `Saved ${res.saved} records. All present!`
+    );
+    await loadTeacherDashboard();
+  } catch (err) {
+    alert(err.message || "Could not save attendance.");
+  }
+}
+
+// ==================== MARKS ====================
+async function loadMarks() {
+  const batchId = document.getElementById("marks-batch-select")?.value;
+  const testName = (document.getElementById("marks-test-name")?.value || "Unit Test 1").trim();
+  if (!batchId) {
+    currentMarksRows = [];
+    renderMarks();
+    return;
+  }
+
+  const data = await api(
+    `/api/marks?batch_id=${encodeURIComponent(batchId)}&test_name=${encodeURIComponent(testName)}`
+  );
+  currentMarksRows = data.students || [];
+  const maxInput = document.getElementById("marks-max");
+  if (maxInput && data.max_marks) maxInput.value = data.max_marks;
+  renderMarks();
+}
+
+function renderMarks() {
+  const listEl = document.getElementById("marks-list");
+  if (!listEl) return;
+
+  if (!currentMarksRows.length) {
+    listEl.innerHTML = `<div class="empty-state">No students in this batch yet.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = currentMarksRows
     .map(
-      (s) => `
-      <div class="manage-item">
+      (row, idx) => `
+      <div class="list-card">
         <div>
-          <strong>${s.name}</strong><br/>
-          <small style="color:#475569;">${s.parent_name} • ${s.parent_whatsapp}</small>
+          <strong>${escapeHtml(row.name)}</strong>
+          <div class="muted">Roll ${row.roll_no ?? idx + 1}</div>
         </div>
-        <div class="manage-actions">
-          <button type="button" class="btn-small btn-edit" onclick='editStudent(${JSON.stringify(
-            s
-          )})'>Edit</button>
-          <button type="button" class="btn-small btn-danger" onclick="deleteStudent(${s.id})">Delete</button>
-        </div>
+        <input
+          type="number"
+          class="marks-input"
+          data-student-id="${row.student_id}"
+          min="0"
+          value="${row.marks_obtained ?? ""}"
+          placeholder="Marks"
+        />
       </div>
     `
     )
     .join("");
 }
 
-async function editStudent(student) {
-  const name = prompt("Student Name:", student.name);
-  if (name === null || !name.trim()) return;
-  const parent_name = prompt("Parent Name:", student.parent_name);
-  if (parent_name === null || !parent_name.trim()) return;
-  const parent_whatsapp = prompt("Parent WhatsApp:", student.parent_whatsapp);
-  if (parent_whatsapp === null || !parent_whatsapp.trim()) return;
+async function saveMarks() {
+  const batchId = Number(document.getElementById("marks-batch-select")?.value);
+  const testName = (document.getElementById("marks-test-name")?.value || "Unit Test 1").trim();
+  const maxMarks = Number(document.getElementById("marks-max")?.value || 50);
+  const testDate = document.getElementById("marks-date")?.value || null;
+  if (!batchId) return;
 
-  await fetch(`${API_URL}/students/${student.id}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: name.trim(),
-      parent_name: parent_name.trim(),
-      parent_whatsapp: parent_whatsapp.trim(),
-      batch_id: student.batch_id,
-    }),
+  const records = [];
+  document.querySelectorAll(".marks-input").forEach((inp) => {
+    if (inp.value !== "") {
+      records.push({
+        student_id: Number(inp.dataset.studentId),
+        marks_obtained: Number(inp.value),
+      });
+    }
   });
 
-  await loadManageStudents();
-  alert("Student updated.");
-}
-
-async function deleteStudent(studentId) {
-  if (!confirm("Remove this student from the batch?")) return;
-  await fetch(`${API_URL}/students/${studentId}`, { method: "DELETE" });
-  await loadManageStudents();
-  await refreshKpis();
-  alert("Student removed.");
-}
-
-// --- WHATSAPP SEND-ALL QUEUE ---
-function sendAllWhatsAppQueue(links, statusElId) {
-  if (!links || !links.length) return;
-
-  if (waQueueTimer) {
-    clearInterval(waQueueTimer);
-    waQueueTimer = null;
-  }
-
-  activeWaQueue = links.map((item) => ({
-    label: item.label,
-    url: item.url,
-    opened: false,
-  }));
-
-  const statusEl = document.getElementById(statusElId);
-
-  const first = activeWaQueue[0];
-  first.opened = true;
-  const firstWin = window.open(first.url, "_blank", "noopener,noreferrer");
-  if (!firstWin) {
-    first.opened = false;
-  }
-
-  if (activeWaQueue.length === 1) {
-    if (statusEl) {
-      statusEl.classList.remove("hidden");
-      statusEl.innerText = `Opened 1 of 1 WhatsApp chat (${first.label}).`;
-    }
+  if (!records.length) {
+    alert("Enter marks for at least one student.");
     return;
   }
 
-  let index = 1;
-  if (statusEl) {
-    statusEl.classList.remove("hidden");
-    statusEl.innerText = `Opened 1 of ${activeWaQueue.length} — next in 1.2s...`;
-  }
-
-  waQueueTimer = setInterval(() => {
-    if (index >= activeWaQueue.length) {
-      clearInterval(waQueueTimer);
-      waQueueTimer = null;
-      if (statusEl) {
-        statusEl.innerText = `Queue complete (${activeWaQueue.length} chats processed).`;
-      }
-      return;
-    }
-
-    const current = activeWaQueue[index];
-    const win = window.open(current.url, "_blank", "noopener,noreferrer");
-    current.opened = Boolean(win);
-
-    if (statusEl) {
-      statusEl.innerText = `Triggered ${index + 1} of ${activeWaQueue.length}: ${current.label}`;
-    }
-    index++;
-  }, 1200);
-}
-
-// --- ATTENDANCE ---
-function updateAbsentCounter() {
-  document.getElementById("att-counter-pill").innerText = `${absentStudentIds.size} Absent`;
-}
-
-async function loadBatchStudents() {
-  const batchId = document.getElementById("att-batch-select").value;
-  const listDiv = document.getElementById("student-att-list");
-  const btn = document.getElementById("submit-att-btn");
-  const metaBar = document.getElementById("batch-summary-bar");
-  document.getElementById("absent-alerts-box").classList.add("hidden");
-  absentStudentIds.clear();
-  updateAbsentCounter();
-
-  if (!batchId) {
-    metaBar.classList.add("hidden");
-    listDiv.innerHTML = `<p class="empty-msg">Select a batch above to begin roll call.</p>`;
-    btn.classList.add("hidden");
-    return;
-  }
-
-  const batchObj = allBatches.find((b) => String(b.id) === String(batchId));
-  const res = await fetch(`${API_URL}/batches/${batchId}/students`);
-  const students = await res.json();
-
-  if (batchObj) {
-    metaBar.innerText = `${batchObj.name} • ${batchObj.timing} • ${students.length} Students`;
-    metaBar.classList.remove("hidden");
-  }
-
-  if (!students.length) {
-    listDiv.innerHTML = `<p class="empty-msg">No students enrolled in this batch yet.</p>`;
-    btn.classList.add("hidden");
-    return;
-  }
-
-  listDiv.innerHTML = "";
-  students.forEach((s, i) => {
-    listDiv.innerHTML += `
-      <div class="student-row" id="stu-row-${s.id}" onclick="toggleAbsent(${s.id})">
-        <div>
-          <strong>${i + 1}. ${s.name}</strong><br/>
-          <small style="color:#475569;">Guardian: ${s.parent_name}</small>
-        </div>
-        <span class="badge present" id="stu-badge-${s.id}">PRESENT</span>
-      </div>
-    `;
-  });
-  btn.classList.remove("hidden");
-}
-
-function toggleAbsent(id) {
-  const row = document.getElementById(`stu-row-${id}`);
-  const badge = document.getElementById(`stu-badge-${id}`);
-  if (absentStudentIds.has(id)) {
-    absentStudentIds.delete(id);
-    row.classList.remove("absent");
-    badge.className = "badge present";
-    badge.innerText = "PRESENT";
-  } else {
-    absentStudentIds.add(id);
-    row.classList.add("absent");
-    badge.className = "badge absent";
-    badge.innerText = "ABSENT";
-  }
-  updateAbsentCounter();
-}
-
-async function submitAttendance() {
-  const batch_id = parseInt(document.getElementById("att-batch-select").value);
-  const res = await fetch(`${API_URL}/attendance?lang=${getMsgLang()}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ batch_id, absent_student_ids: Array.from(absentStudentIds) }),
-  });
-  const data = await res.json();
-
-  const box = document.getElementById("absent-alerts-box");
-  const list = document.getElementById("absent-alerts-list");
-  list.innerHTML = "";
-
-  if (data.absent_alerts.length) {
-    const queueItems = data.absent_alerts.map((a) => ({
-      label: `${a.student_name} (${a.parent_name})`,
-      url: a.whatsapp_link,
-    }));
-
-    list.innerHTML += `
-      <button type="button" class="btn-send-all" id="att-send-all-btn">
-        Send All Absent Alerts (${queueItems.length})
-      </button>
-      <div id="att-queue-status" class="queue-status hidden"></div>
-    `;
-
-    data.absent_alerts.forEach((a) => {
-      list.innerHTML += `<a href="${a.whatsapp_link}" target="_blank" class="btn-wa">Alert ${a.student_name} (${a.parent_name})</a>`;
+  try {
+    const res = await api("/api/marks/bulk", {
+      method: "POST",
+      body: JSON.stringify({
+        batch_id: batchId,
+        test_name: testName,
+        max_marks: maxMarks,
+        test_date: testDate,
+        records,
+      }),
     });
 
-    box.classList.remove("hidden");
-    document.getElementById("att-send-all-btn").onclick = () =>
-      sendAllWhatsAppQueue(queueItems, "att-queue-status");
-  } else {
-    box.classList.add("hidden");
-    alert("Roll call locked. 100% attendance recorded.");
+    alert(`Saved marks for ${res.saved} students.`);
+  } catch (err) {
+    alert(err.message || "Could not save marks.");
   }
 }
 
-// --- FEES, RECEIPTS & CSV EXPORT ---
-function downloadCsv(filename, rows) {
-  const csvContent = rows
-    .map((row) =>
-      row
-        .map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`)
-        .join(",")
-    )
-    .join("\n");
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
-function exportFeesCsv() {
-  if (!currentFeesData.length) return alert("No fee records to export.");
-  const month = document.getElementById("fee-month").value || "report";
-  const rows = [
-    ["Receipt No", "Student", "Guardian", "Batch", "Month", "Amount", "Status", "Paid Date", "Mode"],
-    ...currentFeesData.map((f) => [
-      f.receipt_no,
-      f.student_name,
-      f.parent_name,
-      f.batch_name,
-      f.month,
-      f.amount,
-      f.status,
-      f.paid_date || "",
-      f.payment_mode || "",
-    ]),
-  ];
-  downloadCsv(`elevate-fees-${month}.csv`, rows);
-}
-
+// ==================== FEES ====================
 async function loadFees() {
-  const month = document.getElementById("fee-month").value;
-  const res = await fetch(`${API_URL}/fees?month=${month}&lang=${getMsgLang()}`);
-  currentFeesData = await res.json();
+  const batchId = document.getElementById("fees-batch-select")?.value;
+  const month = document.getElementById("fees-month")?.value;
+  if (!batchId || !month) return;
 
-  const listDiv = document.getElementById("fees-list");
-  let pending = 0;
-  let collectedAmt = 0;
-  let dueAmt = 0;
+  const data = await api(
+    `/api/fees?batch_id=${encodeURIComponent(batchId)}&month=${encodeURIComponent(month)}`
+  );
 
-  if (!currentFeesData.length) {
-    listDiv.innerHTML = `<p class="empty-msg">No student fee records for this cycle.</p>`;
-    document.getElementById("fee-pending-count").innerText = "0 Pending";
-    document.getElementById("fee-collected-amt").innerText = "₹0";
-    document.getElementById("fee-due-amt").innerText = "₹0";
+  document.getElementById("fees-collected-val").textContent =
+    `₹${Number(data.collected || 0).toLocaleString("en-IN")}`;
+  document.getElementById("fees-pending-val").textContent =
+    `₹${Number(data.pending || 0).toLocaleString("en-IN")}`;
+
+  const listEl = document.getElementById("fees-list");
+  if (!listEl) return;
+
+  const rows = data.students || [];
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="empty-state">No students in this batch yet.</div>`;
     return;
   }
 
-  listDiv.innerHTML = "";
-  currentFeesData.forEach((f, idx) => {
-    if (f.status === "PENDING") {
-      pending++;
-      dueAmt += Number(f.amount) || 0;
-    } else {
-      collectedAmt += Number(f.amount) || 0;
-    }
-
-    listDiv.innerHTML += `
-      <div class="card">
-        <div class="row-between">
+  listEl.innerHTML = rows
+    .map((row) => {
+      const isPaid = row.status === "PAID";
+      return `
+        <div class="list-card">
           <div>
-            <strong>${f.student_name}</strong><br/>
-            <small style="color:#475569;">${f.batch_name} • ₹${f.amount}</small>
+            <strong>${escapeHtml(row.name)}</strong>
+            <div class="muted">₹${Number(row.amount).toLocaleString("en-IN")} • Due ${escapeHtml(row.due_date)}</div>
           </div>
-          <span class="badge ${f.status === "PAID" ? "paid" : "pending"}">${f.status}</span>
-        </div>
-        <div class="fee-actions">
           ${
-            f.status === "PENDING"
-              ? `<button class="btn-small" style="background:#1e3a8a;color:#fff" onclick="markPaid(${f.student_id})">Mark Paid</button>
-                 <a href="${f.whatsapp_reminder_link}" target="_blank" class="btn-small" style="background:#16a34a;color:#fff">WhatsApp Reminder</a>`
-              : `<button class="btn-small" style="background:#0f172a;color:#fff" onclick="openReceipt(${idx})">View Receipt</button>`
+            isPaid
+              ? `<span class="badge-green">PAID</span>`
+              : `<button class="btn-primary-sm" onclick="markFeePaid(${row.student_id}, '${month}', ${row.amount})">Mark Paid</button>`
           }
         </div>
-      </div>
-    `;
-  });
-
-  document.getElementById("fee-pending-count").innerText = `${pending} Pending`;
-  document.getElementById("fee-collected-amt").innerText = `₹${collectedAmt.toLocaleString("en-IN")}`;
-  document.getElementById("fee-due-amt").innerText = `₹${dueAmt.toLocaleString("en-IN")}`;
-  document.getElementById("kpi-pending-fees").innerText = pending;
+      `;
+    })
+    .join("");
 }
 
-async function markPaid(studentId) {
-  const month = document.getElementById("fee-month").value;
-  await fetch(`${API_URL}/fees/${studentId}/pay`, {
+async function markFeePaid(studentId, month, amount) {
+  await api("/api/fees/pay", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ month, payment_mode: "UPI" }),
+    body: JSON.stringify({
+      student_id: studentId,
+      month,
+      amount,
+      payment_mode: "UPI",
+    }),
   });
   await loadFees();
-  const idx = currentFeesData.findIndex((item) => item.student_id === studentId);
-  if (idx !== -1) openReceipt(idx);
+  await loadTeacherDashboard();
 }
 
-function openReceipt(idx) {
-  const f = currentFeesData[idx];
-  document.getElementById("rcp-institute").innerText = f.institute_name;
-  document.getElementById("rcp-details").innerHTML = `
-    <p><strong>Receipt No:</strong> ${f.receipt_no}</p>
-    <p><strong>Student:</strong> ${f.student_name}</p>
-    <p><strong>Guardian:</strong> ${f.parent_name}</p>
-    <p><strong>Batch:</strong> ${f.batch_name}</p>
-    <p><strong>Month:</strong> ${f.month}</p>
-    <p><strong>Amount Paid:</strong> ₹${f.amount} (${f.payment_mode || "UPI"})</p>
-    <p><strong>Settlement Date:</strong> ${f.paid_date || "Today"}</p>
-  `;
-  document.getElementById("receipt-modal").classList.remove("hidden");
-}
+// ==================== ACCOUNT ====================
+async function saveAccount() {
+  const name = (document.getElementById("acc-name")?.value || "").trim();
+  const phone = normalizePhoneInput(document.getElementById("acc-phone")?.value || "");
+  const upiId = (document.getElementById("acc-upi")?.value || "").trim();
 
-function closeReceipt() {
-  document.getElementById("receipt-modal").classList.add("hidden");
-}
-
-// --- TEST SCORE BROADCAST & CSV EXPORT ---
-function exportTestsCsv() {
-  if (!currentTestStudents.length) return alert("Select a batch with students first.");
-  const testName = document.getElementById("test-name").value.trim() || "Weekly Assessment";
-  const maxMarks = parseFloat(document.getElementById("test-max-marks").value) || 50;
-
-  const rows = [
-    ["Test Title", "Student", "Marks Obtained", "Max Marks", "Percentage"],
-    ...currentTestStudents.map((s) => {
-      const marks = parseFloat(document.getElementById(`score-${s.id}`)?.value) || 0;
-      const pct = maxMarks ? ((marks / maxMarks) * 100).toFixed(1) : "0.0";
-      return [testName, s.name, marks, maxMarks, `${pct}%`];
+  await api("/api/account", {
+    method: "PUT",
+    body: JSON.stringify({
+      teacher_id: session?.user?.id || null,
+      name,
+      phone,
+      upi_id: upiId,
     }),
-  ];
-  downloadCsv(`elevate-test-scores.csv`, rows);
+  });
+
+  if (session?.user) {
+    session.user.name = name;
+    session.user.phone = phone;
+    saveSession(session);
+  }
+  alert("Account settings updated.");
+  await loadTeacherDashboard();
 }
 
-function refreshScorePreviews() {
-  const maxMarks = parseFloat(document.getElementById("test-max-marks").value) || 50;
-  let topperName = "—";
-  let topperScore = -1;
+// ==================== PARENT SHELL ====================
+function setupParentChildrenSelector() {
+  const sel = document.getElementById("p-child-select");
+  const children = session?.children || [];
+  if (!sel || !children.length) return;
 
-  currentTestStudents.forEach((s) => {
-    const val = parseFloat(document.getElementById(`score-${s.id}`)?.value);
-    const pctEl = document.getElementById(`pct-${s.id}`);
-    if (!isNaN(val)) {
-      const pct = Math.round((val / maxMarks) * 100);
-      if (pctEl) pctEl.innerText = `${pct}%`;
-      if (val > topperScore) {
-        topperScore = val;
-        topperName = `${s.name} (${val}/${maxMarks})`;
-      }
-    } else if (pctEl) {
-      pctEl.innerText = "—";
+  if (children.length > 1) {
+    sel.innerHTML = children
+      .map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`)
+      .join("");
+    sel.classList.remove("hidden");
+  } else {
+    sel.classList.add("hidden");
+  }
+}
+
+function openParentTab(tabName) {
+  document.querySelectorAll("#parent-shell .tab-panel").forEach((panel) => {
+    panel.classList.add("hidden");
+    panel.classList.remove("active");
+  });
+  const target = document.getElementById(`p-tab-${tabName}`);
+  if (target) {
+    target.classList.remove("hidden");
+    target.classList.add("active");
+  }
+
+  document.querySelectorAll("#parent-shell .nav-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+}
+
+async function loadParentDashboard() {
+  const children = session?.children || [];
+  const sel = document.getElementById("p-child-select");
+  const studentId = sel && !sel.classList.contains("hidden") ? sel.value : children[0]?.id;
+  if (!studentId) return;
+
+  const data = await api(`/api/parent/dashboard/${encodeURIComponent(studentId)}`);
+  currentParentData = data;
+
+  document.getElementById("p-student-name").textContent = data.student.name;
+  document.getElementById("p-student-meta").textContent =
+    `${data.student.batch_name || "Batch"} • Roll ${data.student.roll_no ?? "-"}`;
+
+  const banner = document.getElementById("p-alert-banner");
+  if (banner) {
+    if (data.last_absent_date) {
+      banner.textContent = `Absent on ${data.last_absent_date}`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
     }
-  });
-
-  document.getElementById("live-topper-readout").innerText = topperName;
-}
-
-async function loadTestStudents() {
-  const batchId = document.getElementById("test-batch-select").value;
-  const listDiv = document.getElementById("test-students-list");
-  const btn = document.getElementById("broadcast-test-btn");
-  document.getElementById("test-links-box").classList.add("hidden");
-  document.getElementById("live-topper-readout").innerText = "—";
-
-  if (!batchId) {
-    listDiv.innerHTML = "";
-    btn.classList.add("hidden");
-    return;
   }
 
-  const res = await fetch(`${API_URL}/batches/${batchId}/students`);
-  currentTestStudents = await res.json();
+  document.getElementById("p-att-pct").textContent = `${data.attendance_pct}% Attendance`;
+  document.getElementById("p-fee-amount").textContent =
+    `₹${Number(data.current_fee.amount).toLocaleString("en-IN")}`;
+  document.getElementById("p-fee-due").textContent = `Due by ${data.current_fee.due_date}`;
 
-  if (!currentTestStudents.length) {
-    listDiv.innerHTML = `<p class="empty-msg">No students in this batch yet.</p>`;
-    btn.classList.add("hidden");
-    return;
+  const badge = document.getElementById("p-fee-status-badge");
+  if (badge) {
+    badge.textContent = data.current_fee.status;
+    badge.className = data.current_fee.status === "PAID" ? "badge-green" : "badge-amber";
   }
 
-  listDiv.innerHTML = "";
-  currentTestStudents.forEach((s) => {
-    listDiv.innerHTML += `
-      <div class="score-row">
-        <strong>${s.name}</strong>
-        <div class="score-right">
-          <span class="pct-tag" id="pct-${s.id}">—</span>
-          <input type="number" class="score-input" id="score-${s.id}" placeholder="Marks" oninput="refreshScorePreviews()" />
-        </div>
-      </div>
-    `;
-  });
-  btn.classList.remove("hidden");
-}
+  const marksHtml = (data.latest_marks || []).length
+    ? data.latest_marks
+        .map(
+          (m) => `<div class="list-row">
+          <span>${escapeHtml(m.test_name)} (${escapeHtml(m.date)})</span>
+          <strong>${m.marks_obtained}/${m.max_marks}</strong>
+        </div>`
+        )
+        .join("")
+    : `<div class="muted">No test scores yet.</div>`;
 
-async function broadcastTestScores() {
-  const batch_id = parseInt(document.getElementById("test-batch-select").value);
-  const test_name = document.getElementById("test-name").value.trim() || "Weekly Assessment";
-  const max_marks = parseInt(document.getElementById("test-max-marks").value) || 50;
+  document.getElementById("p-home-marks").innerHTML = marksHtml;
+  document.getElementById("p-marks-list").innerHTML = marksHtml;
 
-  const scores = currentTestStudents.map((s) => ({
-    student_id: s.id,
-    marks_obtained: parseInt(document.getElementById(`score-${s.id}`).value) || 0,
-  }));
+  const attHtml = (data.attendance_history || []).length
+    ? data.attendance_history
+        .map(
+          (a) => `<div class="list-row">
+          <span>${escapeHtml(a.date)}</span>
+          <strong class="${a.status === "ABSENT" ? "text-red" : "text-green"}">${a.status}</strong>
+        </div>`
+        )
+        .join("")
+    : `<div class="muted">No attendance records this month.</div>`;
+  document.getElementById("p-att-list").innerHTML = attHtml;
 
-  const res = await fetch(`${API_URL}/tests/broadcast?lang=${getMsgLang()}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ batch_id, test_name, max_marks, scores }),
-  });
-  const data = await res.json();
+  const feeHistHtml = (data.fee_history || []).length
+    ? data.fee_history
+        .map(
+          (f) => `<div class="list-row">
+          <span>${escapeHtml(f.month)} • ₹${Number(f.amount).toLocaleString("en-IN")}</span>
+          <strong>${f.status}</strong>
+        </div>`
+        )
+        .join("")
+    : `<div class="muted">No fee history yet.</div>`;
+  document.getElementById("p-fee-history").innerHTML = feeHistHtml;
 
-  const box = document.getElementById("test-links-box");
-  const list = document.getElementById("test-links-list");
-  list.innerHTML = "";
-
-  if (data.report_cards.length) {
-    const queueItems = data.report_cards.map((r) => ({
-      label: `${r.student_name} (${r.score_text})`,
-      url: r.whatsapp_link,
-    }));
-
-    list.innerHTML += `
-      <button type="button" class="btn-send-all" id="test-send-all-btn">
-        Send All Report Cards (${queueItems.length})
-      </button>
-      <div id="test-queue-status" class="queue-status hidden"></div>
-    `;
-
-    data.report_cards.forEach((r) => {
-      list.innerHTML += `<a href="${r.whatsapp_link}" target="_blank" class="btn-wa">Send ${r.student_name} (${r.score_text})</a>`;
+  const upiId = data.upi_id || "elevateclasses@okaxis";
+  document.getElementById("p-upi-display").textContent = `UPI ID: ${upiId}`;
+  const upiLink = document.getElementById("p-upi-link");
+  if (upiLink) {
+    const params = new URLSearchParams({
+      pa: upiId,
+      pn: data.institute_name || "Elevate Coaching Classes",
+      am: String(data.current_fee.amount || 1500),
+      cu: "INR",
     });
-
-    document.getElementById("test-send-all-btn").onclick = () =>
-      sendAllWhatsAppQueue(queueItems, "test-queue-status");
+    upiLink.href = `upi://pay?${params.toString()}`;
   }
-
-  box.classList.remove("hidden");
 }
+
+function copyUpiId() {
+  const upiId = currentParentData?.upi_id || "elevateclasses@okaxis";
+  navigator.clipboard?.writeText(upiId).then(() => alert(`Copied ${upiId}`));
+}
+
+// ==================== PWA ====================
+function isIosSafari() {
+  const ua = navigator.userAgent || "";
+  const isIos = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+  const isStandalone = window.navigator.standalone === true;
+  return isIos && !isStandalone;
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  document.getElementById("install-banner")?.classList.remove("hidden");
+});
+
+async function installPWA() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice.catch(() => null);
+    deferredInstallPrompt = null;
+    document.getElementById("install-banner")?.classList.add("hidden");
+    return;
+  }
+  if (isIosSafari()) {
+    alert("On iPhone: tap Share (square with arrow) → Add to Home Screen.");
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+// ==================== BOOT ====================
+window.addEventListener("DOMContentLoaded", () => {
+  if (isIosSafari()) {
+    document.getElementById("install-banner")?.classList.remove("hidden");
+  }
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+  routeAuthenticatedSession().catch(() => showScreen("login-screen"));
+});
