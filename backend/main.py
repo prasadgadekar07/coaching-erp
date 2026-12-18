@@ -137,6 +137,7 @@ class AttendanceRecord(Base):
     __table_args__ = (UniqueConstraint("student_id", "date", name="uq_student_date"),)
     id = Column(Integer, primary_key=True, index=True)
     student_id = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
+    batch_id = Column(Integer, ForeignKey("batches.id"), nullable=True, index=True)
     date = Column(Date, nullable=False, index=True)
     status = Column(String, nullable=False)  # PRESENT | ABSENT
     notified_parent = Column(Boolean, default=False)
@@ -181,6 +182,8 @@ def ensure_sqlite_columns() -> None:
             conn.execute(text("ALTER TABLE students ADD COLUMN roll_no INTEGER"))
 
         att_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(attendance)"))}
+        if att_cols and "batch_id" not in att_cols:
+            conn.execute(text("ALTER TABLE attendance ADD COLUMN batch_id INTEGER"))
         if att_cols and "notified_parent" not in att_cols:
             conn.execute(text("ALTER TABLE attendance ADD COLUMN notified_parent BOOLEAN DEFAULT 0"))
 
@@ -207,7 +210,15 @@ def ensure_schema_columns() -> None:
         "ALTER TABLE teachers ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
         "ALTER TABLE batches ADD COLUMN IF NOT EXISTS teacher_id INTEGER",
         "ALTER TABLE students ADD COLUMN IF NOT EXISTS roll_no INTEGER",
+        "ALTER TABLE attendance ADD COLUMN IF NOT EXISTS batch_id INTEGER",
+        "ALTER TABLE attendance ALTER COLUMN batch_id DROP NOT NULL",
         "ALTER TABLE attendance ADD COLUMN IF NOT EXISTS notified_parent BOOLEAN DEFAULT FALSE",
+        """
+        UPDATE attendance a
+        SET batch_id = s.batch_id
+        FROM students s
+        WHERE a.student_id = s.id AND a.batch_id IS NULL
+        """,
         "ALTER TABLE fees ADD COLUMN IF NOT EXISTS due_date VARCHAR DEFAULT '10th'",
         "ALTER TABLE fees ADD COLUMN IF NOT EXISTS payment_mode VARCHAR",
         "ALTER TABLE fees ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP",
@@ -660,15 +671,23 @@ def save_attendance_bulk(payload: AttendanceBulkCreate, db: Session = Depends(ge
         if not student:
             continue
 
+        batch_id_val = payload.batch_id or student.batch_id
         rec = (
             db.query(AttendanceRecord)
             .filter(AttendanceRecord.student_id == student.id, AttendanceRecord.date == payload.date)
             .first()
         )
         if not rec:
-            rec = AttendanceRecord(student_id=student.id, date=payload.date, status=status_val)
+            rec = AttendanceRecord(
+                student_id=student.id,
+                batch_id=batch_id_val,
+                date=payload.date,
+                status=status_val,
+            )
             db.add(rec)
         else:
+            if rec.batch_id is None:
+                rec.batch_id = batch_id_val
             rec.status = status_val
 
         if status_val == "ABSENT":
