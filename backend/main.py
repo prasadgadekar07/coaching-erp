@@ -651,6 +651,95 @@ def create_student(payload: StudentCreate, db: Session = Depends(get_db)):
     }
 
 
+class BatchUpdate(BaseModel):
+    name: str
+    timing: str = "4:00 PM - 6:00 PM"
+    monthly_fee: int = 1500
+
+
+class StudentUpdate(BaseModel):
+    batch_id: int
+    roll_no: Optional[int] = None
+    name: str
+    parent_name: str
+    parent_whatsapp: str
+
+
+@app.put("/api/batches/{batch_id}")
+def update_batch(batch_id: int, payload: BatchUpdate, db: Session = Depends(get_db)):
+    batch = db.query(Batch).filter(Batch.id == batch_id).first()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found.")
+
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Batch name is required.")
+
+    dup = (
+        db.query(Batch)
+        .filter(func.lower(Batch.name) == name.lower(), Batch.id != batch_id)
+        .first()
+    )
+    if dup:
+        raise HTTPException(status_code=400, detail="Another batch already has this name.")
+
+    batch.name = name
+    batch.timing = payload.timing.strip() or batch.timing
+    batch.monthly_fee = max(100, int(payload.monthly_fee))
+    db.commit()
+    return {"ok": True, "id": batch.id, "name": batch.name}
+
+
+@app.delete("/api/batches/{batch_id}")
+def delete_batch(batch_id: int, db: Session = Depends(get_db)):
+    batch = db.query(Batch).filter(Batch.id == batch_id).first()
+    if not batch:
+        raise HTTPException(status_code=404, detail="Batch not found.")
+
+    student_ids = [s.id for s in batch.students]
+    if student_ids:
+        db.query(AttendanceRecord).filter(AttendanceRecord.student_id.in_(student_ids)).delete(synchronize_session=False)
+        db.query(MarkRecord).filter(MarkRecord.student_id.in_(student_ids)).delete(synchronize_session=False)
+        db.query(FeeRecord).filter(FeeRecord.student_id.in_(student_ids)).delete(synchronize_session=False)
+    db.query(AttendanceRecord).filter(AttendanceRecord.batch_id == batch_id).delete(synchronize_session=False)
+
+    db.delete(batch)
+    db.commit()
+    return {"ok": True, "deleted_batch_id": batch_id}
+
+
+@app.put("/api/students/{student_id}")
+def update_student(student_id: int, payload: StudentUpdate, db: Session = Depends(get_db)):
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found.")
+
+    phone = normalize_phone(payload.parent_whatsapp)
+    if len(phone) != 10:
+        raise HTTPException(status_code=400, detail="Parent WhatsApp must be 10 digits.")
+
+    student.batch_id = payload.batch_id
+    student.roll_no = payload.roll_no
+    student.name = payload.name.strip() or student.name
+    student.parent_name = payload.parent_name.strip() or student.parent_name
+    student.parent_whatsapp = phone
+    db.commit()
+    return {"ok": True, "id": student.id}
+
+
+@app.delete("/api/students/{student_id}")
+def delete_student(student_id: int, db: Session = Depends(get_db)):
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found.")
+
+    db.query(AttendanceRecord).filter(AttendanceRecord.student_id == student_id).delete(synchronize_session=False)
+    db.query(MarkRecord).filter(MarkRecord.student_id == student_id).delete(synchronize_session=False)
+    db.query(FeeRecord).filter(FeeRecord.student_id == student_id).delete(synchronize_session=False)
+    db.delete(student)
+    db.commit()
+    return {"ok": True, "deleted_student_id": student_id}
+
 # ==================== ATTENDANCE ====================
 @app.get("/api/attendance")
 def get_attendance(
