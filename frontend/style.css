@@ -1,5 +1,7 @@
 /* ==========================================================
    ELEVATE — premium depth theme
+   Idea: everything "elevates". Cards are raised, inputs are
+   pressed in, buttons are tactile, the hero is a stack of layers.
    ========================================================== */
 :root {
   --ink: #0A1230;
@@ -100,6 +102,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
   margin-bottom: 20px;
   perspective: 520px;
 }
+/* two flat glass plates under the logo = the "elevate" stack */
 .hero-logo-wrap::before,
 .hero-logo-wrap::after {
   content: "";
@@ -213,6 +216,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 .icon-btn {
   width: 42px; height: 42px; flex-shrink: 0; cursor: pointer; font-size: 18px;
@@ -228,8 +232,8 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
 }
 
 /* ================= CONTENT & CARDS ================= */
-.content-wrap { padding: 16px 16px 200px; }
-#t-tab-attendance { padding-bottom: 64px; }
+.content-wrap { padding: 16px 16px 120px; }
+#t-tab-attendance, #t-tab-marks { padding-bottom: 84px; }
 .tab-panel { display: block; }
 .tab-panel.active { animation: panelIn .3s ease both; }
 
@@ -244,6 +248,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
 }
 .card h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
 
+/* The one memorable element: a card that sits on a stack of layers and tilts */
 .hero-summary-card {
   position: relative;
   background:
@@ -267,6 +272,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
   padding: 4px 11px; border-radius: 999px;
 }
 
+/* tilt (driven by fx.js) */
 .tilt {
   touch-action: pan-y;
   transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
@@ -402,7 +408,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
 }
 .marks-input:focus { outline: none; border-color: var(--blue); box-shadow: var(--pressed), 0 0 0 3px rgba(36,71,217,.16); }
 
-/* ================= BUTTONS ================= */
+/* ================= BUTTONS (tactile) ================= */
 .btn-primary, .btn-primary-sm, .btn-success, .btn-secondary, .btn-danger, .btn-link, .btn-light, .btn-light-sm, .btn-outline-sm {
   border: none; cursor: pointer; font-weight: 800;
   transition: transform .1s, box-shadow .1s, opacity .15s;
@@ -447,6 +453,14 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
   box-shadow: 0 2px 0 rgba(234, 15, 15, 0.18);
 }
 .btn-outline-sm:active { transform: translateY(2px); box-shadow: none; }
+@media (prefers-color-scheme: dark) {
+  .btn-outline-sm {
+    background: rgba(234, 15, 15, 0.14);
+    color: #ff8585;
+    border-color: rgba(255, 133, 133, 0.42);
+    box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  }
+}
 
 .btn-link { background: none; color: var(--blue); padding: 4px 2px; font-size: 13px; }
 .btn-light, .btn-light-sm { background: #fff; color: var(--blue-deep); box-shadow: 0 3px 0 rgba(10,18,48,.25); }
@@ -460,20 +474,13 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
 
 /* ================= ACTION BAR, DOCK NAV, MODALS ================= */
 .sticky-action {
-  position: fixed;
-  left: 50%;
-  bottom: calc(74px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  width: calc(100% - 24px);
-  max-width: 456px;
-  z-index: 65;
-  padding: 8px;
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--card) 88%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
-  border: 1px solid var(--line);
-  box-shadow: 0 14px 28px -10px rgba(10,18,48,.28);
+  position: sticky;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  width: 100%;
+  margin-top: 16px;
+  padding: 18px 0 6px;
+  z-index: 40;
+  background: linear-gradient(to top, var(--bg) 62%, transparent);
 }
 
 .bottom-nav {
@@ -526,7 +533,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 
 .install-banner {
-  position: fixed; left: 16px; right: 16px; bottom: 156px; z-index: 60;
+  position: fixed; left: 16px; right: 16px; bottom: 150px; z-index: 60;
   max-width: 448px; margin: 0 auto; padding: 12px 16px; border-radius: var(--r-md);
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
   background: linear-gradient(135deg, #0A1230, var(--blue-deep)); color: #fff;
@@ -534,6 +541,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
 }
 .install-banner small { display: block; color: rgba(255,255,255,.8); font-size: 12px; }
 
+/* ================= TOASTS (created by fx.js) ================= */
 .toast-wrap { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: calc(100% - 32px); max-width: 440px; z-index: 100; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .toast {
   padding: 13px 16px; border-radius: var(--r-md); font-size: 13px; font-weight: 700; line-height: 1.4;
@@ -544,6 +552,7 @@ h1, h2, h3, .fee-amount, .stat-box strong { font-family: var(--font-d); }
 .toast.err { border-left-color: var(--red); }
 .toast.out { animation: toastOut .25s ease-in both; }
 
+/* ================= MOTION ================= */
 @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
 @keyframes panelIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: scale(.94) translateY(10px); } to { opacity: 1; transform: none; } }
