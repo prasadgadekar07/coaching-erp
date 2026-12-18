@@ -23,7 +23,21 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, declarative_base, relationship, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./coaching_erp.db")
+
+def normalize_database_url(raw_url: Optional[str]) -> str:
+    url = (raw_url or "").strip()
+    if not url:
+        return "sqlite:///./coaching_erp.db"
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg2://" + url[len("postgres://") :]
+    if url.startswith("postgresql+psycopg://"):
+        return "postgresql+psycopg2://" + url[len("postgresql+psycopg://") :]
+    if url.startswith("postgresql://") and "+psycopg2" not in url:
+        return "postgresql+psycopg2://" + url[len("postgresql://") :]
+    return url
+
+
+DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL"))
 DEV_OTP = os.getenv("DEV_OTP", "1234")
 INSTITUTE_NAME = os.getenv("INSTITUTE_NAME", "Elevate Coaching Classes")
 DEFAULT_UPI_ID = os.getenv("DEFAULT_UPI_ID", "elevateclasses@okaxis")
@@ -37,6 +51,7 @@ DEFAULT_TEACHERS = [
 engine = create_engine(
     DATABASE_URL,
     connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {},
+    pool_pre_ping=True,
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
@@ -264,6 +279,12 @@ class AccountUpdate(BaseModel):
 # ==================== APP ====================
 app = FastAPI(title="Elevate Coaching Classes ERP")
 
+extra_origins = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -271,7 +292,10 @@ app.add_middleware(
         "http://localhost:5500",
         "http://127.0.0.1:8000",
         "http://localhost:8000",
+        "https://coaching-erp-silk.vercel.app",
+        *extra_origins,
     ],
+    allow_origin_regex=r"https://.*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -287,6 +311,11 @@ def on_startup():
         seed_defaults(db)
     finally:
         db.close()
+
+
+@app.get("/")
+def root_health():
+    return {"status": "ok", "service": "elevate-coaching-api"}
 
 
 def ensure_fee_row(db: Session, student: Student, month_str: str) -> FeeRecord:
@@ -447,7 +476,13 @@ def update_account(payload: AccountUpdate, db: Session = Depends(get_db)):
     teacher.phone = phone
     teacher.upi_id = payload.upi_id.strip() or DEFAULT_UPI_ID
     db.commit()
-    return {"ok": True, "id": teacher.id, "name": teacher.name, "phone": teacher.phone, "upi_id": teacher.upi_id}
+    return {
+        "ok": True,
+        "id": teacher.id,
+        "name": teacher.name,
+        "phone": teacher.phone,
+        "upi_id": teacher.upi_id,
+    }
 
 
 # ==================== BATCHES & STUDENTS ====================
@@ -468,7 +503,12 @@ def create_batch(payload: BatchCreate, db: Session = Depends(get_db)):
     db.add(batch)
     db.commit()
     db.refresh(batch)
-    return {"id": batch.id, "name": batch.name, "timing": batch.timing, "monthly_fee": batch.monthly_fee}
+    return {
+        "id": batch.id,
+        "name": batch.name,
+        "timing": batch.timing,
+        "monthly_fee": batch.monthly_fee,
+    }
 
 
 @app.get("/api/students")
@@ -724,7 +764,13 @@ def get_fees(batch_id: int, month: str, db: Session = Depends(get_db)):
             }
         )
     db.commit()
-    return {"batch_id": batch_id, "month": month, "collected": collected, "pending": pending, "students": rows}
+    return {
+        "batch_id": batch_id,
+        "month": month,
+        "collected": collected,
+        "pending": pending,
+        "students": rows,
+    }
 
 
 @app.post("/api/fees/pay")
