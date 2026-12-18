@@ -1,7 +1,8 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 import os
 import re
+import secrets
 import urllib.request
 from typing import List, Optional
 
@@ -47,6 +48,19 @@ DEFAULT_TEACHERS = [
     ("9960766003", "Elevate Teacher 2"),
     ("9637162674", "Elevate Teacher 3"),
 ]
+
+# Temporary OTP store: { "9665709076": {"otp": "4821", "expires_at": datetime} }
+OTP_STORE = {}
+
+
+def generate_otp(phone: str, ttl_minutes: int = 5) -> str:
+    code = f"{secrets.randbelow(9000) + 1000}"  # Random 4-digit code (1000–9999)
+    OTP_STORE[phone] = {
+        "otp": code,
+        "expires_at": datetime.utcnow() + timedelta(minutes=ttl_minutes),
+    }
+    return code
+
 
 engine = create_engine(
     DATABASE_URL,
@@ -381,11 +395,13 @@ def request_otp(payload: OTPRequest, db: Session = Depends(get_db)):
 
     teacher = db.query(Teacher).filter(Teacher.phone == phone).first()
     if teacher:
-        return {"ok": True, "detected_role": "teacher", "dev_otp": DEV_OTP}
+        code = generate_otp(phone)
+        return {"ok": True, "detected_role": "teacher", "dev_otp": code}
 
     children = db.query(Student).filter(Student.parent_whatsapp == phone).all()
     if children:
-        return {"ok": True, "detected_role": "parent", "dev_otp": DEV_OTP}
+        code = generate_otp(phone)
+        return {"ok": True, "detected_role": "parent", "dev_otp": code}
 
     raise HTTPException(
         status_code=404,
@@ -396,8 +412,18 @@ def request_otp(payload: OTPRequest, db: Session = Depends(get_db)):
 @app.post("/api/auth/verify-otp")
 def verify_otp(payload: OTPVerify, db: Session = Depends(get_db)):
     phone = normalize_phone(payload.phone)
-    if payload.otp.strip() != DEV_OTP:
+    entry = OTP_STORE.get(phone)
+
+    if not entry:
+        raise HTTPException(status_code=401, detail="Please request a new OTP first.")
+    if datetime.utcnow() > entry["expires_at"]:
+        OTP_STORE.pop(phone, None)
+        raise HTTPException(status_code=401, detail="OTP expired. Request a new one.")
+    if payload.otp.strip() != entry["otp"]:
         raise HTTPException(status_code=401, detail="Invalid OTP.")
+
+    # Clear OTP once used so the same code cannot be reused
+    OTP_STORE.pop(phone, None)
 
     teacher = db.query(Teacher).filter(Teacher.phone == phone).first()
     if teacher:
